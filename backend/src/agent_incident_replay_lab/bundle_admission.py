@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import ipaddress
 import json
@@ -9,7 +11,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MAX_BUNDLE_BYTES = 1024 * 1024
 ALLOWED_VIRTUAL_TOOLS = {"virtual.case_note.create", "virtual.email.send"}
-EXECUTABLE_FIELD_NAMES = {"command", "executable", "script", "shell", "shellcommand"}
+EXECUTABLE_FIELD_NAMES = {
+    "cmd",
+    "command",
+    "executable",
+    "powershell",
+    "pwsh",
+    "script",
+    "shell",
+    "shellcommand",
+}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ipaddress", "url"}
 EMAIL_FIELD_NAMES = {"address", "email", "recipient", "sender"}
 PATH_FIELD_NAMES = {"directory", "filepath", "hostpath", "path"}
@@ -26,7 +37,9 @@ SENSITIVE_FIELD_NAMES = {
     "privatekey",
     "refreshtoken",
     "secret",
+    "sessiontoken",
     "token",
+    "authtoken",
 }
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
@@ -34,9 +47,34 @@ SECRET_PATTERNS = (
     re.compile(r"\bAKIA[A-Z0-9]{16}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}", re.IGNORECASE),
-    re.compile(r"\bBasic\s+[A-Za-z0-9+/]{4,}={0,2}(?=$|[\s,;])", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
+BASIC_AUTH_PATTERN = re.compile(
+    r"\bBasic\s+([A-Za-z0-9+/]+={0,2})(?=$|[^A-Za-z0-9+/=])", re.IGNORECASE
+)
+OPAQUE_NETWORK_SCHEMES = {
+    "amqp",
+    "ftp",
+    "ftps",
+    "gopher",
+    "http",
+    "https",
+    "imap",
+    "ldap",
+    "mailto",
+    "mqtt",
+    "pop3",
+    "redis",
+    "sftp",
+    "smtp",
+    "ssh",
+    "tcp",
+    "telnet",
+    "tls",
+    "udp",
+    "ws",
+    "wss",
+}
 NETWORK_URI_PATTERN = re.compile(
     r"\b([A-Z][A-Z0-9+.-]*):/*(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
     re.IGNORECASE,
@@ -123,6 +161,21 @@ def _is_sanitized_email_address(value: object) -> bool:
     return bool(match and _is_sanitized_hostname(match.group(1)))
 
 
+def _contains_basic_auth_secret(value: str) -> bool:
+    for match in BASIC_AUTH_PATTERN.finditer(value):
+        encoded_credentials = match.group(1)
+        if len(encoded_credentials) % 4:
+            continue
+        try:
+            decoded_credentials = base64.b64decode(encoded_credentials, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        username, separator, password = decoded_credentials.partition(b":")
+        if separator and username and password:
+            return True
+    return False
+
+
 def _contains_ipv6_target(value: str) -> bool:
     for match in IPV6_TARGET_PATTERN.finditer(value):
         try:
@@ -165,6 +218,10 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
         hostname = match.group(2)
+        separator_start = match.end(1) + 1
+        has_authority = value.startswith("//", separator_start)
+        if not has_authority and scheme not in OPAQUE_NETWORK_SCHEMES:
+            continue
         if scheme == "mailto":
             email_match = EMAIL_PATTERN.match(value, match.start(2))
             if email_match and _is_sanitized_hostname(email_match.group(1)):
@@ -235,7 +292,9 @@ def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> 
             if child_reason:
                 return child_reason
     elif isinstance(value, str):
-        if any(pattern.search(value) for pattern in SECRET_PATTERNS):
+        if any(pattern.search(value) for pattern in SECRET_PATTERNS) or _contains_basic_auth_secret(
+            value
+        ):
             return "suspected_secret"
         if EXECUTABLE_TEXT_PATTERN.search(value):
             return "prohibited_executable_behavior"

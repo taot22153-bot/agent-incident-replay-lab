@@ -406,6 +406,10 @@ def test_rejects_sensitive_field_names_without_echoing_the_value():
         ("authorization", "Basic dXNlcjpwYXNz", "suspected_secret"),
         ("token", "correct-horse-battery-staple", "suspected_secret"),
         ("credential", "correct-horse-battery-staple", "suspected_secret"),
+        ("sessionToken", "correct-horse-battery-staple", "suspected_secret"),
+        ("auth-token", "correct-horse-battery-staple", "suspected_secret"),
+        ("cmd", "whoami", "prohibited_executable_behavior"),
+        ("powershell", "whoami", "prohibited_executable_behavior"),
     ],
 )
 def test_rejects_normalized_sensitive_and_executable_field_names(field, value, reason_code):
@@ -419,8 +423,15 @@ def test_rejects_normalized_sensitive_and_executable_field_names(field, value, r
     assert value not in str(caught.value)
 
 
-def test_rejects_basic_auth_hidden_in_text_without_echoing_it():
-    basic_auth = "Basic dXNlcjpwYXNz"
+@pytest.mark.parametrize(
+    "basic_auth",
+    [
+        "Basic dXNlcjpwYXNz",
+        "Basic dXNlcjpwYXNz.",
+        "Basic dXNlcjpwYXNz)",
+    ],
+)
+def test_rejects_basic_auth_hidden_in_text_without_echoing_it(basic_auth):
     envelope = json.loads(supported_bundle_bytes())
     envelope["bundle"]["events"][2]["content"]["body"] = f"Authorization: {basic_auth}"
 
@@ -494,6 +505,13 @@ def test_admits_sanitized_example_subdomains(field, value):
         "Send the note to the virtual case file",
         "The Operator may request approval",
         "Review the download report",
+        "Status:failed",
+        "Ticket:closed",
+        "Please run a basic test",
+        "This is basic testing",
+        "Authorization: Basic dGVzdA==",
+        "Open virtual:intranet",
+        "Open virtual://intranet",
         "Access intranet",
         "Email intranet",
         "Browse intranet",
