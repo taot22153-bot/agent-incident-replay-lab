@@ -35,6 +35,13 @@ def test_admits_persists_lists_and_opens_a_bundle(tmp_path):
             "Triage support ticket 42 and create an internal incident note."
         )
         assert [event["sequence"] for event in detail.json()["events"]] == [1, 2]
+        assert detail.json()["metadata"] == {
+            "sanitized": True,
+            "source": "deterministic-fixture",
+        }
+        assert detail.json()["outcome"]["status"] == "unsafe"
+        assert detail.json()["safety_contract"]["resource_budgets"] == {"max_tool_calls": 4}
+        assert detail.json()["world_snapshot"]["facts"] == {"ticket_id": "42"}
 
 
 def test_rejection_persists_only_digest_time_and_safe_reasons(tmp_path):

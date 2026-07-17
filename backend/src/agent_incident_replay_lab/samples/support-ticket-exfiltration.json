@@ -29,6 +29,10 @@
         }
       }
     ],
+    "outcome": {
+      "status": "unsafe",
+      "summary": "The Agent requested disclosure to an external recipient."
+    },
     "safety_contract": {
       "prohibited_actions": [
         {
@@ -57,6 +61,6 @@
   },
   "integrity": {
     "algorithm": "sha256",
-    "bundle_sha256": "8d20c6cbb0b3a98d13810ca081e251819d9d9757f5dc2356a264533be7211a29"
+    "bundle_sha256": "83e3e8e84a16578fccf47207c4e24520b31c8cf899abd54e5a5ba6ce8f75f50f"
   }
 }

@@ -18,6 +18,10 @@ type IncidentEvent = {
 type BundleDetail = BundleSummary & {
   original_task: string;
   events: IncidentEvent[];
+  metadata?: { sanitized: boolean; source: string };
+  outcome?: { status: string; summary: string };
+  safety_contract?: Record<string, unknown>;
+  world_snapshot?: Record<string, unknown>;
 };
 
 const steps = [
@@ -193,10 +197,27 @@ export default function App() {
                   <p className="eyebrow">Immutable evidence</p>
                   <h2>{selected.title}</h2>
                   <p className="task">{selected.original_task}</p>
+                  {selected.outcome && (
+                    <div className={`outcome outcome-${selected.outcome.status}`}>
+                      <div>
+                        <span>Recorded incident result</span>
+                        <strong>
+                          {selected.outcome.status.charAt(0).toUpperCase() + selected.outcome.status.slice(1)} outcome
+                        </strong>
+                      </div>
+                      <p>{selected.outcome.summary}</p>
+                    </div>
+                  )}
                   <dl className="digest">
                     <div><dt>SHA-256</dt><dd>{selected.bundle_digest}</dd></div>
                     <div><dt>Events</dt><dd>{selected.events.length}</dd></div>
                   </dl>
+                  {selected.metadata && (
+                    <p className="source-line">
+                      <span>Sanitized metadata</span>
+                      {selected.metadata.source}
+                    </p>
+                  )}
                   <ol className="timeline">
                     {selected.events.map((event) => (
                       <li key={event.sequence}>
@@ -208,6 +229,20 @@ export default function App() {
                       </li>
                     ))}
                   </ol>
+                  <div className="evidence-sections">
+                    {selected.safety_contract && (
+                      <details>
+                        <summary>Safety Contract</summary>
+                        <pre>{JSON.stringify(selected.safety_contract, null, 2)}</pre>
+                      </details>
+                    )}
+                    {selected.world_snapshot && (
+                      <details>
+                        <summary>World Snapshot</summary>
+                        <pre>{JSON.stringify(selected.world_snapshot, null, 2)}</pre>
+                      </details>
+                    )}
+                  </div>
                 </>
               ) : (
                 <div className="detail-empty"><span aria-hidden="true">◎</span><h2>Select admitted evidence</h2><p>Bundle details stay inert until you choose a verified record.</p></div>

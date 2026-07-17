@@ -38,6 +38,10 @@ class BundleSummary(BaseModel):
 class BundleDetail(BundleSummary):
     original_task: str
     events: list[dict[str, object]]
+    metadata: dict[str, object]
+    outcome: dict[str, object]
+    safety_contract: dict[str, object]
+    world_snapshot: dict[str, object]
 
 
 def _store_admitted_bundle(raw_bytes: bytes, session: Session) -> IncidentBundleRecord:
@@ -180,6 +184,10 @@ def create_app(
             original_task=record.original_task,
             bundle_digest=record.bundle_digest,
             events=bundle["events"],
+            metadata=bundle["metadata"],
+            outcome=bundle["outcome"],
+            safety_contract=bundle["safety_contract"],
+            world_snapshot=bundle["world_snapshot"],
         )
 
     resolved_frontend_dist = (

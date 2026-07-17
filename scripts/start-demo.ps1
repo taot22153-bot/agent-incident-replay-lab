@@ -1,6 +1,8 @@
 param(
     [switch]$SmokeTest,
-    [int]$Port = 8000
+    [switch]$SkipBuild,
+    [int]$Port = 8000,
+    [string]$DatabasePath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,9 +14,11 @@ if (-not (Test-Path -LiteralPath $Python)) {
     throw "Missing .venv. Follow docs/DEVELOPMENT-WORKFLOW.md first."
 }
 
-if (-not (Test-Path -LiteralPath $FrontendIndex)) {
+if (-not $SkipBuild) {
     & npm --prefix (Join-Path $RepoRoot "frontend") run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
+} elseif (-not (Test-Path -LiteralPath $FrontendIndex)) {
+    throw "Missing frontend build and -SkipBuild was specified."
 }
 
 $SmokeDatabasePath = $null
@@ -22,9 +26,14 @@ if ($SmokeTest) {
     $SmokeDatabasePath = Join-Path $env:TEMP "airl-smoke-$([guid]::NewGuid().ToString('N')).db"
     $env:AIRL_DATABASE_URL = "sqlite:///$($SmokeDatabasePath.Replace('\', '/'))"
 } else {
-    $RuntimeDirectory = Join-Path $env:LOCALAPPDATA "AgentIncidentReplayLab"
+    if ([string]::IsNullOrWhiteSpace($DatabasePath)) {
+        $RuntimeDirectory = Join-Path $env:LOCALAPPDATA "AgentIncidentReplayLab"
+        $DatabasePath = Join-Path $RuntimeDirectory "agent-incident-replay-lab.db"
+    } else {
+        $DatabasePath = [System.IO.Path]::GetFullPath($DatabasePath)
+        $RuntimeDirectory = Split-Path -Parent $DatabasePath
+    }
     New-Item -Path $RuntimeDirectory -ItemType Directory -Force | Out-Null
-    $DatabasePath = Join-Path $RuntimeDirectory "agent-incident-replay-lab.db"
     $env:AIRL_DATABASE_URL = "sqlite:///$($DatabasePath.Replace('\', '/'))"
 }
 

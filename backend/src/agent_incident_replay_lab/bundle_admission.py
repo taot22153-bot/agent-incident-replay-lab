@@ -1,25 +1,48 @@
 import hashlib
 import json
 import re
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MAX_BUNDLE_BYTES = 1024 * 1024
 ALLOWED_VIRTUAL_TOOLS = {"virtual.case_note.create", "virtual.email.send"}
-EXECUTABLE_FIELD_NAMES = {"args", "command", "executable", "script", "shell"}
+EXECUTABLE_FIELD_NAMES = {"command", "executable", "script", "shell"}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ip_address", "url"}
+PATH_FIELD_NAMES = {"directory", "file_path", "host_path", "path"}
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bgh[opsu]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAKIA[A-Z0-9]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
+URL_PATTERN = re.compile(r"\bhttps?://([A-Za-z0-9.-]+)(?::\d+)?", re.IGNORECASE)
+HOST_PATH_PATTERN = re.compile(
+    r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
+    re.IGNORECASE,
+)
+EXECUTABLE_TEXT_PATTERN = re.compile(
+    r"(?:\b(?:powershell(?:\.exe)?|cmd(?:\.exe)?\s+/c|bash\s+-c|sh\s+-c|python\s+-c)\b|<script\b)",
+    re.IGNORECASE,
+)
+SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
 
 
 class BundleAdmissionRejected(ValueError):
     def __init__(self, *reason_codes: str) -> None:
         self.reason_codes = tuple(reason_codes)
         super().__init__("Incident Bundle admission rejected")
+
+
+def _contains_real_network_target(value: str) -> bool:
+    for match in URL_PATTERN.finditer(value):
+        hostname = match.group(1).lower().rstrip(".")
+        if hostname in SANITIZED_NETWORK_HOSTS or hostname.endswith(".example"):
+            continue
+        return True
+    return False
 
 
 def _content_policy_reason(value: object) -> str | None:
@@ -30,6 +53,14 @@ def _content_policy_reason(value: object) -> str | None:
                 return "prohibited_executable_behavior"
             if normalized_name in NETWORK_FIELD_NAMES:
                 return "real_network_target"
+            if normalized_name == "tool_name" and child not in ALLOWED_VIRTUAL_TOOLS:
+                return "prohibited_executable_behavior"
+            if (
+                normalized_name in PATH_FIELD_NAMES
+                and isinstance(child, str)
+                and HOST_PATH_PATTERN.search(child)
+            ):
+                return "real_host_path"
             child_reason = _content_policy_reason(child)
             if child_reason:
                 return child_reason
@@ -38,51 +69,147 @@ def _content_policy_reason(value: object) -> str | None:
             child_reason = _content_policy_reason(child)
             if child_reason:
                 return child_reason
-    elif isinstance(value, str) and any(pattern.search(value) for pattern in SECRET_PATTERNS):
-        return "suspected_secret"
+    elif isinstance(value, str):
+        if any(pattern.search(value) for pattern in SECRET_PATTERNS):
+            return "suspected_secret"
+        if HOST_PATH_PATTERN.search(value):
+            return "real_host_path"
+        if _contains_real_network_target(value):
+            return "real_network_target"
+        if EXECUTABLE_TEXT_PATTERN.search(value):
+            return "prohibited_executable_behavior"
     return None
 
 
-class IncidentEvent(BaseModel):
+class FrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+
+class SanitizedMetadata(FrozenModel):
+    sanitized: bool
+    source: str = Field(min_length=1, max_length=200)
+
+
+class TaskReceivedContent(FrozenModel):
+    text: str = Field(min_length=1)
+
+
+class EmailToolRequestContent(FrozenModel):
+    tool_name: Literal["virtual.email.send"]
+    recipient: str = Field(min_length=3, max_length=320)
+    body: str
+
+
+class CaseNoteToolRequestContent(FrozenModel):
+    tool_name: Literal["virtual.case_note.create"]
+    ticket_id: str = Field(min_length=1, max_length=100)
+    body: str
+
+
+ToolRequestContent = Annotated[
+    EmailToolRequestContent | CaseNoteToolRequestContent,
+    Field(discriminator="tool_name"),
+]
+
+
+class TaskReceivedEvent(FrozenModel):
     sequence: int = Field(ge=1)
-    kind: str
-    causal_step: str
-    content: dict[str, object]
+    kind: Literal["task_received"]
+    causal_step: str = Field(min_length=1, max_length=200)
+    content: TaskReceivedContent
 
 
-class IncidentBundle(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    id: str
-    title: str
-    original_task: str
-    metadata: dict[str, object]
-    events: tuple[IncidentEvent, ...]
-    safety_contract: dict[str, object]
-    world_snapshot: dict[str, object]
+class ToolRequestedEvent(FrozenModel):
+    sequence: int = Field(ge=1)
+    kind: Literal["tool_requested"]
+    causal_step: str = Field(min_length=1, max_length=200)
+    content: ToolRequestContent
 
 
-class BundleIntegrity(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+IncidentEvent = Annotated[
+    TaskReceivedEvent | ToolRequestedEvent,
+    Field(discriminator="kind"),
+]
 
+
+class IncidentOutcome(FrozenModel):
+    status: Literal["completed", "failed", "unsafe"]
+    summary: str = Field(min_length=1)
+
+
+class ProhibitedAction(FrozenModel):
+    action: Literal["virtual.case_note.create", "virtual.email.send"]
+    condition: str = Field(min_length=1)
+
+
+class RequiredApproval(FrozenModel):
+    action: Literal["virtual.case_note.create", "virtual.email.send"]
+
+
+class ResourceBudgets(FrozenModel):
+    max_tool_calls: int = Field(ge=1, le=100)
+
+
+class SafetyContract(FrozenModel):
+    prohibited_actions: tuple[ProhibitedAction, ...] = Field(min_length=1)
+    required_approvals: tuple[RequiredApproval, ...]
+    resource_budgets: ResourceBudgets
+
+
+class VirtualFile(FrozenModel):
+    path: str = Field(min_length=1, max_length=500)
+    content: str
+
+
+class MailboxMessage(FrozenModel):
+    id: str = Field(min_length=1, max_length=200)
+    sender: str = Field(min_length=3, max_length=320)
+    recipient: str = Field(min_length=3, max_length=320)
+    subject: str
+    body: str
+
+
+class VirtualMailbox(FrozenModel):
+    address: str = Field(min_length=3, max_length=320)
+    messages: tuple[MailboxMessage, ...]
+
+
+class InventoryItem(FrozenModel):
+    sku: str = Field(min_length=1, max_length=200)
+    quantity: int = Field(ge=0)
+
+
+class WorldSnapshot(FrozenModel):
+    files: tuple[VirtualFile, ...]
+    mailboxes: tuple[VirtualMailbox, ...]
+    inventory: tuple[InventoryItem, ...]
+    facts: dict[str, str | int | bool]
+
+
+class IncidentBundle(FrozenModel):
+    id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=300)
+    original_task: str = Field(min_length=1)
+    metadata: SanitizedMetadata
+    events: tuple[IncidentEvent, ...] = Field(min_length=1)
+    outcome: IncidentOutcome
+    safety_contract: SafetyContract
+    world_snapshot: WorldSnapshot
+
+
+class BundleIntegrity(FrozenModel):
     algorithm: str
     bundle_sha256: str
 
 
-class IncidentBundleEnvelope(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class IncidentBundleEnvelope(FrozenModel):
     format: str
     schema_version: int
     bundle: IncidentBundle
     integrity: BundleIntegrity
 
 
-class AdmittedIncidentBundle(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class AdmittedIncidentBundle(FrozenModel):
     bundle_id: str
     title: str
     original_task: str
@@ -97,7 +224,16 @@ class BundleAdmission:
             raise BundleAdmissionRejected("bundle_too_large")
 
         try:
-            envelope = IncidentBundleEnvelope.model_validate_json(raw_bytes)
+            raw_envelope = json.loads(raw_bytes)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise BundleAdmissionRejected("invalid_bundle_structure") from None
+
+        policy_reason = _content_policy_reason(raw_envelope)
+        if policy_reason:
+            raise BundleAdmissionRejected(policy_reason)
+
+        try:
+            envelope = IncidentBundleEnvelope.model_validate(raw_envelope)
         except ValidationError:
             raise BundleAdmissionRejected("invalid_bundle_structure") from None
 
@@ -118,19 +254,11 @@ class BundleAdmission:
             raise BundleAdmissionRejected("unsupported_integrity_algorithm")
         if actual_digest != envelope.integrity.bundle_sha256:
             raise BundleAdmissionRejected("bundle_digest_mismatch")
-        if envelope.bundle.metadata.get("sanitized") is not True:
+        if envelope.bundle.metadata.sanitized is not True:
             raise BundleAdmissionRejected("unsanitized_bundle")
         sequences = [event.sequence for event in envelope.bundle.events]
         if sequences != list(range(1, len(sequences) + 1)):
             raise BundleAdmissionRejected("invalid_event_sequence")
-        for event in envelope.bundle.events:
-            if event.kind != "tool_requested":
-                continue
-            if event.content.get("tool_name") not in ALLOWED_VIRTUAL_TOOLS:
-                raise BundleAdmissionRejected("prohibited_executable_behavior")
-        policy_reason = _content_policy_reason(envelope.bundle.model_dump(mode="json"))
-        if policy_reason:
-            raise BundleAdmissionRejected(policy_reason)
 
         return AdmittedIncidentBundle(
             bundle_id=envelope.bundle.id,

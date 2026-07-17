@@ -28,7 +28,10 @@ npm --prefix frontend run lint
 npm --prefix frontend test -- --reporter=dot
 npm --prefix frontend run build
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1 -SmokeTest
+npm --prefix frontend run test:browser
 ```
+
+The browser smoke uses Playwright CLI with the installed Microsoft Edge channel. It snapshots the page before using element refs, admits the sample, checks the complete Bundle view at desktop and mobile widths, and requires a clean console. It does not download a browser.
 
 ## Run the local workbench
 

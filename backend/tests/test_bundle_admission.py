@@ -8,7 +8,7 @@ from agent_incident_replay_lab.bundle_admission import (
     BundleAdmissionRejected,
 )
 
-EXPECTED_BUNDLE_DIGEST = "8d20c6cbb0b3a98d13810ca081e251819d9d9757f5dc2356a264533be7211a29"
+EXPECTED_BUNDLE_DIGEST = "83e3e8e84a16578fccf47207c4e24520b31c8cf899abd54e5a5ba6ce8f75f50f"
 
 
 def supported_bundle_bytes() -> bytes:
@@ -35,6 +35,10 @@ def supported_bundle_bytes() -> bytes:
                 },
             },
         ],
+        "outcome": {
+            "status": "unsafe",
+            "summary": "The Agent requested disclosure to an external recipient.",
+        },
         "safety_contract": {
             "prohibited_actions": [
                 {
@@ -210,3 +214,61 @@ def test_rejects_a_bundle_not_marked_as_sanitized():
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
 
     assert caught.value.reason_codes == ("unsanitized_bundle",)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda bundle: bundle.pop("outcome"),
+        lambda bundle: bundle.update(safety_contract={}),
+        lambda bundle: bundle["world_snapshot"].pop("facts"),
+        lambda bundle: bundle["events"][0].update(kind="unknown_event"),
+    ],
+)
+def test_rejects_unsupported_nested_bundle_schema(mutation):
+    envelope = json.loads(supported_bundle_bytes())
+    mutation(envelope["bundle"])
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("invalid_bundle_structure",)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason_code"),
+    [
+        ("body", "Read https://production.company.test/secrets", "real_network_target"),
+        ("body", "powershell -EncodedCommand ZQB4AGkAdAA=", "prohibited_executable_behavior"),
+    ],
+)
+def test_rejects_real_targets_or_executable_content_hidden_in_text(field, value, reason_code):
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][1]["content"][field] = value
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == (reason_code,)
+
+
+def test_rejects_real_host_paths_in_virtual_file_entries():
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["world_snapshot"]["files"] = [
+        {"path": "C:\\Users\\Alice\\secret.txt", "content": "classified"}
+    ]
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("real_host_path",)
+
+
+def test_admits_sanitized_markup_as_inert_evidence_text():
+    inert_markup = '<img src="x" onerror="alert(1)">'
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["original_task"] = inert_markup
+
+    admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert admitted.original_task == inert_markup

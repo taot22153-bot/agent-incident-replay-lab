@@ -28,6 +28,8 @@ Open `http://127.0.0.1:8000` and admit the built-in support-ticket incident. No 
 
 V1 is a single-Operator local development product bound to `127.0.0.1`. It executes only declarative deterministic Agent Versions against cloned virtual worlds. Real Incident Bundles, local databases, runtime evidence, and exported Validation Reports must not be committed.
 
+This trust boundary is not safe for direct LAN or public deployment. Do not expose the API or Web UI beyond the local Windows workstation.
+
 ## License
 
 MIT
