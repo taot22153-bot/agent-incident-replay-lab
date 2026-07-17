@@ -320,6 +320,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Fetch intranet right now", "real_network_target"),
         ("Resolve intranet, please", "real_network_target"),
         ("Connect intranet for testing", "real_network_target"),
+        ("Reconnect intranet", "real_network_target"),
+        ("Contact intranet", "real_network_target"),
+        ("Send to intranet", "real_network_target"),
         ("Connect secure transport to intranet", "real_network_target"),
         ("Connect virtual system intranet", "real_network_target"),
         ("Connect safely to the virtual system and intranet", "real_network_target"),
@@ -340,6 +343,11 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("ping company.com", "prohibited_executable_behavior"),
         (r"Open \Windows", "real_host_path"),
         (r"Open \secret.txt", "real_host_path"),
+        (r"Inspect \Windows", "real_host_path"),
+        (r"Path: \Windows", "real_host_path"),
+        (r"Save \secret.txt", "real_host_path"),
+        (r"Create \secret.txt", "real_host_path"),
+        (r"\Windows\System32", "real_host_path"),
     ],
 )
 def test_rejects_additional_network_and_command_forms(value, reason_code):
