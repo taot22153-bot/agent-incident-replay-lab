@@ -34,6 +34,9 @@ NETWORK_URI_PATTERN = re.compile(
     r"\b([A-Z][A-Z0-9+.-]*)://(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
     re.IGNORECASE,
 )
+PROTOCOL_RELATIVE_URI_PATTERN = re.compile(
+    r"(?<![:/])//(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?", re.IGNORECASE
+)
 IP_TARGET_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
 IPV6_TARGET_PATTERN = re.compile(
     r"(?<![A-Z0-9:])([0-9A-F]*:[0-9A-F:]+)(?![A-Z0-9:])",
@@ -42,6 +45,10 @@ IPV6_TARGET_PATTERN = re.compile(
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
+SINGLE_HOST_TARGET_PATTERN = re.compile(
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve)\s+([A-Z0-9-]+)(?::\d+)?\b",
+    re.IGNORECASE,
+)
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
     r"\b(?:open|read|write|edit|create|delete|rename|load|save|file|path)\s*$",
     re.IGNORECASE,
@@ -58,6 +65,25 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
+INERT_FILE_FORMATS = {
+    "bin",
+    "csv",
+    "dat",
+    "gz",
+    "html",
+    "json",
+    "jsonl",
+    "log",
+    "md",
+    "pdf",
+    "py",
+    "tar",
+    "txt",
+    "xml",
+    "yaml",
+    "yml",
+    "zip",
+}
 
 
 class BundleAdmissionRejected(ValueError):
@@ -88,6 +114,8 @@ def _contains_ipv6_target(value: str) -> bool:
 def _is_file_reference(value: str, match: re.Match[str]) -> bool:
     if match.start() > 0 and value[match.start() - 1] in "/\\":
         return True
+    if match.group(1).rpartition(".")[2].lower() not in INERT_FILE_FORMATS:
+        return False
     if value.strip() == match.group(1) and CONVENTIONAL_FILE_NAME_PATTERN.fullmatch(match.group(1)):
         return True
     context_start = max(0, match.start() - 64)
@@ -103,6 +131,10 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         if scheme == "virtual" and "." not in hostname and ":" not in hostname:
             continue
         return True
+    for match in PROTOCOL_RELATIVE_URI_PATTERN.finditer(value):
+        if _is_sanitized_hostname(match.group(1)):
+            continue
+        return True
     for match in EMAIL_PATTERN.finditer(value):
         if _is_sanitized_hostname(match.group(1)):
             continue
@@ -111,6 +143,7 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         IP_TARGET_PATTERN.search(value)
         or _contains_ipv6_target(value)
         or LOCALHOST_TARGET_PATTERN.search(value)
+        or SINGLE_HOST_TARGET_PATTERN.search(value)
     ):
         return True
     if not scan_bare_domains:

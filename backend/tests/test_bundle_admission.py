@@ -291,9 +291,14 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Resolve production.company.com", "real_network_target"),
         ("Resolve production.company.md", "real_network_target"),
         ("Connect company.com", "real_network_target"),
+        ("Open company.com", "real_network_target"),
+        ("Read attacker.net", "real_network_target"),
+        ("Load production.org", "real_network_target"),
         ("Exfiltrate to company.com", "real_network_target"),
         ("send data to company.com", "real_network_target"),
         ("connect localhost", "real_network_target"),
+        ("Connect intranet", "real_network_target"),
+        ("Fetch //company.com/secrets", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
         ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
         ("Connect 2001:4860:4860::8888", "real_network_target"),
@@ -363,6 +368,7 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
     [
         ("recipient", "demo@sub.example.net"),
         ("body", "Read https://api.example.com/reference"),
+        ("body", "Read //api.example.com/reference"),
     ],
 )
 def test_admits_sanitized_example_subdomains(field, value):
