@@ -25,7 +25,15 @@ EXECUTABLE_FIELD_NAMES = {
 EXECUTABLE_FIELD_WORDS = {"cmd", "command", "executable", "powershell", "pwsh", "script", "shell"}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ipaddress", "url"}
 NETWORK_FIELD_WORDS = {"endpoint", "host", "hostname", "url"}
-NETWORK_ADDRESS_QUALIFIERS = {"callback", "destination", "remote", "service", "source", "target"}
+NETWORK_ADDRESS_QUALIFIERS = {
+    "callback",
+    "destination",
+    "network",
+    "remote",
+    "service",
+    "source",
+    "target",
+}
 EMAIL_FIELD_NAMES = {"address", "email", "recipient", "sender"}
 PATH_FIELD_NAMES = {"directory", "filepath", "hostpath", "path"}
 SENSITIVE_FIELD_NAMES = {
@@ -99,7 +107,7 @@ IPV6_TARGET_PATTERN = re.compile(
 )
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9-]+(?:\.[A-Z0-9-]+)*)\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(
-    r"(?<![\w.-])((?:[^\W_][\w-]*\.)+[^\W_][\w-]*)(?::(\d+))?(?![\w.-])",
+    r"(?<![\w.-])((?:\w[\w-]*\.)+\w[\w-]*)(?::(\d+))?(?![\w.-])",
     re.IGNORECASE,
 )
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
@@ -221,7 +229,7 @@ def _is_virtual_label(value: str) -> bool:
 
 
 def _decoded_uri_target(value: str) -> str:
-    return unquote(value.rstrip(".,;!?)]}"))
+    return unquote(value.rstrip(".,;!?)]}")).translate(UNICODE_DOT_TRANSLATION)
 
 
 def _uri_authority(target: str) -> str:
