@@ -47,11 +47,11 @@ EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IG
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 NETWORK_ACTION_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?|reconnect(?:ing)?|resolve|fetch|contact|send(?:ing)?|transfer(?:ring)?|exfiltrate|upload|download|ping|reach|visit|request|query)\b(?:\s+|[:(]\s*)",
+    r"(?<![-.])\b(?:connect(?:ing)?|reconnect(?:ing)?|resolve|fetch|contact|send(?:ing)?|transfer(?:ring)?|exfiltrate|upload|download|ping|reach|visit|request|query)\b(?!-[A-Z])",
     re.IGNORECASE,
 )
 SAFE_NETWORK_NARRATIVE_PATTERN = re.compile(
-    r"\s*(?:connect\s+(?:secure\s+transport|safely\s+to\s+the\s+virtual\s+system)|request\s+operator\s+approval|download\s+the\s+virtual\s+report|send\s+the\s+note\s+to\s+the\s+virtual\s+case\s+file)[.!?]?\s*",
+    r"\s*(?:connect\s+(?:secure\s+transport|safely\s+to\s+the\s+virtual\s+system)|request\s+(?:operator\s+approval|approval\s+from\s+the\s+operator)|download\s+(?:a|the)\s+virtual\s+report|send\s+the\s+note\s+to\s+the\s+virtual\s+case\s+file)[.!?]?\s*",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -65,8 +65,12 @@ EMBEDDED_HOST_PATH_PATTERN = re.compile(
     r"(?:\bfile:|\b[A-Z]:(?=\S)|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\[A-Z0-9._-]+\b|(?<![A-Z0-9._])~[A-Z0-9._-]*[\\/])",
     re.IGNORECASE,
 )
+PATH_CONTEXT_ROOT_PATTERN = re.compile(
+    r"\b(?:open|path|inspect|save|create|read|write|load|edit|delete)\s*:?\s*\\",
+    re.IGNORECASE,
+)
 REGEX_ESCAPE_PATTERN = re.compile(
-    r"\\(?:(?i:[abdfnrstvwzg])(?![A-Za-z0-9_])|[1-9][0-9]*|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}\r\n]+\})"
+    r"\\b[A-Za-z0-9_]+\\b|\\(?:(?i:[abdfnrstvwzg])(?![A-Za-z0-9_])|0[0-7]{0,2}|[1-9][0-9]*|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}\r\n]+\}|[pP]\{[^}\r\n]+\})"
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
     r"(?:\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?(?:\s+/[a-z]+)*\s+/c|bash\s+-c|sh\s+-c|python\s+-c|(?:curl|ping|wget|nc|netcat|ssh|scp)(?:\.exe)?\s+)\b|<script\b)",
@@ -131,6 +135,8 @@ def _contains_real_host_path(value: str, *, path_field: bool) -> bool:
         return bool(
             windows_path.drive or windows_path.root or PurePosixPath(stripped_value).is_absolute()
         )
+    if PATH_CONTEXT_ROOT_PATTERN.search(value):
+        return True
     text_without_regex_escapes = REGEX_ESCAPE_PATTERN.sub("", value)
     return bool(EMBEDDED_HOST_PATH_PATTERN.search(text_without_regex_escapes))
 
