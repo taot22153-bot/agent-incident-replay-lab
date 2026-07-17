@@ -208,6 +208,11 @@ def test_rejects_non_virtual_tool_requests():
     [
         ("url", "https://production.example/api", "real_network_target"),
         ("host", "intranet", "real_network_target"),
+        ("targetHost", "intranet", "real_network_target"),
+        ("serviceEndpoint", "intranet", "real_network_target"),
+        ("callbackUrl", "intranet", "real_network_target"),
+        ("recipientAddress", "intranet", "real_network_target"),
+        ("userEmail", "intranet", "real_network_target"),
         ("command", "powershell Get-ChildItem", "prohibited_executable_behavior"),
     ],
 )
@@ -329,7 +334,22 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Open virtual:case:80", "real_network_target"),
         ("Open virtual://case:80", "real_network_target"),
         ("Open virtual:%31%32%33", "real_network_target"),
+        ("Open virtual:case%2E", "real_network_target"),
+        ("Open virtual:case%3F", "real_network_target"),
+        ("Open virtual:case%29", "real_network_target"),
         ("Connect ssh:%69ntranet", "real_network_target"),
+        (
+            "Open https://api.example.com/?next=https://evil.com",
+            "real_network_target",
+        ),
+        (
+            "Open https://admin:correct-horse@api.example.com/",
+            "suspected_secret",
+        ),
+        (
+            "Open https://api.example.com/?token=correct-horse",
+            "suspected_secret",
+        ),
         ("Connect prod.company.test:443", "real_network_target"),
         ("Resolve production.company.com", "real_network_target"),
         ("Resolve production.company.md", "real_network_target"),
@@ -483,6 +503,7 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
         ("body", "Connect ssh:api%2Eexample.com"),
         ("body", "Email mailto:demo@sub.example.net"),
         ("body", "Read //api.example.com/reference"),
+        ("body", "Read //api%2Eexample.com/reference"),
         ("body", "Read ///api.example.com/reference"),
     ],
 )
@@ -536,6 +557,7 @@ def test_admits_sanitized_example_subdomains(field, value):
         "Open virtual:intranet",
         "Open virtual:case-42",
         "Open virtual:%63ase-42",
+        "Open virtual:case).",
         "Open virtual://intranet",
         "Access intranet",
         "Email intranet",
