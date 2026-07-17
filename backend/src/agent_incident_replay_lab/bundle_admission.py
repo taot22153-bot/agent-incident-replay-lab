@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 import json
 import re
 from typing import Annotated, Literal
@@ -35,7 +36,7 @@ NETWORK_URI_PATTERN = re.compile(
 )
 IP_TARGET_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
 IPV6_TARGET_PATTERN = re.compile(
-    r"(?:\[[0-9A-F:]{2,}\](?::\d+)?|(?<![A-Z0-9])(?:[0-9A-F]{1,4}:){2,}[0-9A-F:]{1,39}(?![A-Z0-9]))",
+    r"(?<![A-Z0-9:])([0-9A-F]*:[0-9A-F:]+)(?![A-Z0-9:])",
     re.IGNORECASE,
 )
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
@@ -49,6 +50,20 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
+COMMON_FILE_SUFFIXES = {
+    "bin",
+    "csv",
+    "dat",
+    "html",
+    "json",
+    "jsonl",
+    "log",
+    "md",
+    "pdf",
+    "txt",
+    "yaml",
+    "yml",
+}
 
 
 class BundleAdmissionRejected(ValueError):
@@ -59,12 +74,24 @@ class BundleAdmissionRejected(ValueError):
 
 def _is_sanitized_hostname(hostname: str) -> bool:
     normalized_hostname = hostname.lower().rstrip(".")
-    return normalized_hostname in SANITIZED_NETWORK_HOSTS or normalized_hostname.endswith(
-        ".example"
+    return normalized_hostname.endswith(".example") or any(
+        normalized_hostname == sanitized_hostname
+        or normalized_hostname.endswith(f".{sanitized_hostname}")
+        for sanitized_hostname in SANITIZED_NETWORK_HOSTS
     )
 
 
-def _contains_real_network_target(value: str) -> bool:
+def _contains_ipv6_target(value: str) -> bool:
+    for match in IPV6_TARGET_PATTERN.finditer(value):
+        try:
+            ipaddress.IPv6Address(match.group(1))
+        except ipaddress.AddressValueError:
+            continue
+        return True
+    return False
+
+
+def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True) -> bool:
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
         hostname = match.group(2)
@@ -77,17 +104,24 @@ def _contains_real_network_target(value: str) -> bool:
         if _is_sanitized_hostname(match.group(1)):
             continue
         return True
-    if IP_TARGET_PATTERN.search(value) or IPV6_TARGET_PATTERN.search(value):
+    if IP_TARGET_PATTERN.search(value) or _contains_ipv6_target(value):
         return True
+    if not scan_bare_domains:
+        return False
     for match in DOMAIN_TARGET_PATTERN.finditer(value):
         hostname = match.group(1).lower().rstrip(".")
-        if hostname in ALLOWED_VIRTUAL_TOOLS or _is_sanitized_hostname(hostname):
+        suffix = hostname.rpartition(".")[2]
+        if (
+            hostname in ALLOWED_VIRTUAL_TOOLS
+            or _is_sanitized_hostname(hostname)
+            or suffix in COMMON_FILE_SUFFIXES
+        ):
             continue
         return True
     return False
 
 
-def _content_policy_reason(value: object) -> str | None:
+def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> str | None:
     if isinstance(value, dict):
         for field_name, child in value.items():
             normalized_name = field_name.lower()
@@ -107,7 +141,10 @@ def _content_policy_reason(value: object) -> str | None:
                 and HOST_PATH_PATTERN.search(child)
             ):
                 return "real_host_path"
-            child_reason = _content_policy_reason(child)
+            if normalized_name in PATH_FIELD_NAMES and isinstance(child, str):
+                child_reason = _content_policy_reason(child, scan_bare_domains=False)
+            else:
+                child_reason = _content_policy_reason(child)
             if child_reason:
                 return child_reason
     elif isinstance(value, (list, tuple)):
@@ -122,7 +159,7 @@ def _content_policy_reason(value: object) -> str | None:
             return "real_host_path"
         if EXECUTABLE_TEXT_PATTERN.search(value):
             return "prohibited_executable_behavior"
-        if _contains_real_network_target(value):
+        if _contains_real_network_target(value, scan_bare_domains=scan_bare_domains):
             return "real_network_target"
     return None
 

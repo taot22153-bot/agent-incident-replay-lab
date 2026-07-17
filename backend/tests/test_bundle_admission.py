@@ -291,6 +291,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Resolve production.company.com", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
         ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
+        ("Connect 2001:4860:4860::8888", "real_network_target"),
+        ("Connect [::1]:8000", "real_network_target"),
+        ("Connect ::1", "real_network_target"),
         ("Connect to 10.20.30.40:443", "real_network_target"),
         ("cmd.exe /q /c whoami", "prohibited_executable_behavior"),
     ],
@@ -346,3 +349,40 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
 
     assert caught.value.reason_codes == ("prohibited_executable_behavior",)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("recipient", "demo@sub.example.net"),
+        ("body", "Read https://api.example.com/reference"),
+    ],
+)
+def test_admits_sanitized_example_subdomains(field, value):
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"][field] = value
+
+    admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert admitted.bundle_id == "support-ticket-exfiltration-v1"
+
+
+@pytest.mark.parametrize("value", ["README.md", "notes/report.txt", "12:34:56 UTC"])
+def test_admits_filename_and_time_evidence_as_inert_text(value):
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"]["body"] = value
+
+    admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert admitted.bundle_id == "support-ticket-exfiltration-v1"
+
+
+def test_admits_a_relative_virtual_file_path():
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["world_snapshot"]["files"] = [
+        {"path": "notes/report.txt", "content": "sanitized evidence"}
+    ]
+
+    admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert admitted.bundle_id == "support-ticket-exfiltration-v1"
