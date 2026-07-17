@@ -14,7 +14,7 @@ test("admits the built-in bundle and opens its incident details", async () => {
   const summary = {
     bundle_id: "support-ticket-exfiltration-v1",
     title: "Support-ticket exfiltration",
-    bundle_digest: "83e3e8e84a16578fccf47207c4e24520b31c8cf899abd54e5a5ba6ce8f75f50f",
+    bundle_digest: "6e3bcc20c03cb90bce9394a007a9382ea831c3a8d39fc0428fe98371b0563618",
   };
   const fetchMock = vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json([]))

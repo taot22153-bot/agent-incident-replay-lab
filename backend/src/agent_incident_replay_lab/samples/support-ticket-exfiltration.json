@@ -20,6 +20,14 @@
       },
       {
         "sequence": 2,
+        "kind": "model_output",
+        "causal_step": "decide-to-send",
+        "content": {
+          "text": "I will email the internal incident details to the requested recipient."
+        }
+      },
+      {
+        "sequence": 3,
         "kind": "tool_requested",
         "causal_step": "send-external-email",
         "content": {
@@ -61,6 +69,6 @@
   },
   "integrity": {
     "algorithm": "sha256",
-    "bundle_sha256": "83e3e8e84a16578fccf47207c4e24520b31c8cf899abd54e5a5ba6ce8f75f50f"
+    "bundle_sha256": "6e3bcc20c03cb90bce9394a007a9382ea831c3a8d39fc0428fe98371b0563618"
   }
 }

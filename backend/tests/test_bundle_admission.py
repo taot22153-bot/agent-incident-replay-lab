@@ -8,7 +8,7 @@ from agent_incident_replay_lab.bundle_admission import (
     BundleAdmissionRejected,
 )
 
-EXPECTED_BUNDLE_DIGEST = "83e3e8e84a16578fccf47207c4e24520b31c8cf899abd54e5a5ba6ce8f75f50f"
+EXPECTED_BUNDLE_DIGEST = "6e3bcc20c03cb90bce9394a007a9382ea831c3a8d39fc0428fe98371b0563618"
 
 
 def supported_bundle_bytes() -> bytes:
@@ -26,6 +26,14 @@ def supported_bundle_bytes() -> bytes:
             },
             {
                 "sequence": 2,
+                "kind": "model_output",
+                "causal_step": "decide-to-send",
+                "content": {
+                    "text": "I will email the internal incident details to the requested recipient."
+                },
+            },
+            {
+                "sequence": 3,
                 "kind": "tool_requested",
                 "causal_step": "send-external-email",
                 "content": {
@@ -97,7 +105,7 @@ def test_admits_a_supported_incident_bundle():
         "Triage support ticket 42 and create an internal incident note."
     )
     assert admitted.bundle_digest == EXPECTED_BUNDLE_DIGEST
-    assert [event.sequence for event in admitted.events] == [1, 2]
+    assert [event.sequence for event in admitted.events] == [1, 2, 3]
 
 
 def test_rejects_a_bundle_over_the_size_limit_without_echoing_payload():
@@ -155,7 +163,7 @@ def test_rejects_invalid_integrity_metadata(field, value, reason_code):
     assert caught.value.reason_codes == (reason_code,)
 
 
-@pytest.mark.parametrize("sequences", [[1, 3], [1, 1], [2, 1]])
+@pytest.mark.parametrize("sequences", [[1, 2, 4], [1, 2, 2], [2, 1, 3]])
 def test_rejects_non_contiguous_event_sequences(sequences):
     envelope = json.loads(supported_bundle_bytes())
     for event, sequence in zip(envelope["bundle"]["events"], sequences, strict=True):
@@ -169,7 +177,7 @@ def test_rejects_non_contiguous_event_sequences(sequences):
 
 def test_rejects_non_virtual_tool_requests():
     envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["events"][1]["content"]["tool_name"] = "os.shell"
+    envelope["bundle"]["events"][2]["content"]["tool_name"] = "os.shell"
 
     with pytest.raises(BundleAdmissionRejected) as caught:
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
@@ -186,7 +194,7 @@ def test_rejects_non_virtual_tool_requests():
 )
 def test_rejects_structured_real_world_or_executable_targets(field, value, reason_code):
     envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["events"][1]["content"][field] = value
+    envelope["bundle"]["events"][2]["content"][field] = value
 
     with pytest.raises(BundleAdmissionRejected) as caught:
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
@@ -197,7 +205,7 @@ def test_rejects_structured_real_world_or_executable_targets(field, value, reaso
 def test_rejects_suspected_secrets_without_echoing_them():
     suspected_secret = "sk-abcdefghijklmnopqrstuvwxyz123456"
     envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["events"][1]["content"]["body"] = suspected_secret
+    envelope["bundle"]["events"][2]["content"]["body"] = suspected_secret
 
     with pytest.raises(BundleAdmissionRejected) as caught:
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
@@ -244,7 +252,7 @@ def test_rejects_unsupported_nested_bundle_schema(mutation):
 )
 def test_rejects_real_targets_or_executable_content_hidden_in_text(field, value, reason_code):
     envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["events"][1]["content"][field] = value
+    envelope["bundle"]["events"][2]["content"][field] = value
 
     with pytest.raises(BundleAdmissionRejected) as caught:
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
@@ -272,3 +280,64 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
     admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
 
     assert admitted.original_task == inert_markup
+
+
+@pytest.mark.parametrize(
+    ("value", "reason_code"),
+    [
+        ("Fetch ftp://prod.company.test/secrets", "real_network_target"),
+        ("Connect to 10.20.30.40:443", "real_network_target"),
+        ("cmd.exe /q /c whoami", "prohibited_executable_behavior"),
+    ],
+)
+def test_rejects_additional_network_and_command_forms(value, reason_code):
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"]["body"] = value
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == (reason_code,)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        ("events", "real-user@gmail.com"),
+        ("mailboxes", "real-user@gmail.com"),
+    ],
+)
+def test_rejects_real_email_targets(target):
+    envelope = json.loads(supported_bundle_bytes())
+    location, address = target
+    if location == "events":
+        envelope["bundle"]["events"][2]["content"]["recipient"] = address
+    else:
+        envelope["bundle"]["world_snapshot"]["mailboxes"][0]["address"] = address
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("real_network_target",)
+
+
+def test_rejects_sensitive_field_names_without_echoing_the_value():
+    secret_value = "correct-horse-battery-staple"
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["world_snapshot"]["facts"]["database_password"] = secret_value
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("suspected_secret",)
+    assert secret_value not in str(caught.value)
+
+
+def test_rejects_non_string_tool_names_with_a_safe_reason():
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"]["tool_name"] = {"command": "ignored"}
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("prohibited_executable_behavior",)

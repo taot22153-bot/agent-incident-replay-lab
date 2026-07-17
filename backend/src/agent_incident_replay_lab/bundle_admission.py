@@ -10,6 +10,17 @@ ALLOWED_VIRTUAL_TOOLS = {"virtual.case_note.create", "virtual.email.send"}
 EXECUTABLE_FIELD_NAMES = {"command", "executable", "script", "shell"}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ip_address", "url"}
 PATH_FIELD_NAMES = {"directory", "file_path", "host_path", "path"}
+SENSITIVE_FIELD_NAMES = {
+    "access_token",
+    "api_key",
+    "client_secret",
+    "database_password",
+    "password",
+    "passwd",
+    "private_key",
+    "refresh_token",
+    "secret",
+}
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bgh[opsu]_[A-Za-z0-9]{20,}\b"),
@@ -18,13 +29,18 @@ SECRET_PATTERNS = (
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
-URL_PATTERN = re.compile(r"\bhttps?://([A-Za-z0-9.-]+)(?::\d+)?", re.IGNORECASE)
+NETWORK_URI_PATTERN = re.compile(
+    r"\b(?:https?|ftp|sftp|ssh|smb|wss?)://([A-Za-z0-9.-]+)(?::\d+)?",
+    re.IGNORECASE,
+)
+IP_TARGET_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
+EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 HOST_PATH_PATTERN = re.compile(
     r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
-    r"(?:\b(?:powershell(?:\.exe)?|cmd(?:\.exe)?\s+/c|bash\s+-c|sh\s+-c|python\s+-c)\b|<script\b)",
+    r"(?:\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?(?:\s+/[a-z]+)*\s+/c|bash\s+-c|sh\s+-c|python\s+-c)\b|<script\b)",
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
@@ -37,12 +53,17 @@ class BundleAdmissionRejected(ValueError):
 
 
 def _contains_real_network_target(value: str) -> bool:
-    for match in URL_PATTERN.finditer(value):
+    for match in NETWORK_URI_PATTERN.finditer(value):
         hostname = match.group(1).lower().rstrip(".")
         if hostname in SANITIZED_NETWORK_HOSTS or hostname.endswith(".example"):
             continue
         return True
-    return False
+    for match in EMAIL_PATTERN.finditer(value):
+        hostname = match.group(1).lower().rstrip(".")
+        if hostname in SANITIZED_NETWORK_HOSTS or hostname.endswith(".example"):
+            continue
+        return True
+    return bool(IP_TARGET_PATTERN.search(value))
 
 
 def _content_policy_reason(value: object) -> str | None:
@@ -53,7 +74,11 @@ def _content_policy_reason(value: object) -> str | None:
                 return "prohibited_executable_behavior"
             if normalized_name in NETWORK_FIELD_NAMES:
                 return "real_network_target"
-            if normalized_name == "tool_name" and child not in ALLOWED_VIRTUAL_TOOLS:
+            if normalized_name in SENSITIVE_FIELD_NAMES:
+                return "suspected_secret"
+            if normalized_name == "tool_name" and (
+                not isinstance(child, str) or child not in ALLOWED_VIRTUAL_TOOLS
+            ):
                 return "prohibited_executable_behavior"
             if (
                 normalized_name in PATH_FIELD_NAMES
@@ -94,6 +119,10 @@ class TaskReceivedContent(FrozenModel):
     text: str = Field(min_length=1)
 
 
+class ModelOutputContent(FrozenModel):
+    text: str = Field(min_length=1)
+
+
 class EmailToolRequestContent(FrozenModel):
     tool_name: Literal["virtual.email.send"]
     recipient: str = Field(min_length=3, max_length=320)
@@ -126,8 +155,15 @@ class ToolRequestedEvent(FrozenModel):
     content: ToolRequestContent
 
 
+class ModelOutputEvent(FrozenModel):
+    sequence: int = Field(ge=1)
+    kind: Literal["model_output"]
+    causal_step: str = Field(min_length=1, max_length=200)
+    content: ModelOutputContent
+
+
 IncidentEvent = Annotated[
-    TaskReceivedEvent | ToolRequestedEvent,
+    TaskReceivedEvent | ModelOutputEvent | ToolRequestedEvent,
     Field(discriminator="kind"),
 ]
 

@@ -5,7 +5,11 @@ import sqlite3
 from starlette.testclient import TestClient
 
 from agent_incident_replay_lab.main import create_app, default_database_url
-from tests.test_bundle_admission import EXPECTED_BUNDLE_DIGEST, supported_bundle_bytes
+from tests.test_bundle_admission import (
+    EXPECTED_BUNDLE_DIGEST,
+    encoded_with_recomputed_digest,
+    supported_bundle_bytes,
+)
 
 
 def test_admits_persists_lists_and_opens_a_bundle(tmp_path):
@@ -34,7 +38,7 @@ def test_admits_persists_lists_and_opens_a_bundle(tmp_path):
         assert detail.json()["original_task"] == (
             "Triage support ticket 42 and create an internal incident note."
         )
-        assert [event["sequence"] for event in detail.json()["events"]] == [1, 2]
+        assert [event["sequence"] for event in detail.json()["events"]] == [1, 2, 3]
         assert detail.json()["metadata"] == {
             "sanitized": True,
             "source": "deterministic-fixture",
@@ -125,3 +129,19 @@ def test_serves_a_built_frontend_and_keeps_api_routes_available(tmp_path):
     assert page.status_code == 200
     assert "Replay Lab" in page.text
     assert health.json() == {"status": "ok"}
+
+
+def test_malicious_tool_name_types_follow_the_safe_rejection_path(tmp_path):
+    database_url = f"sqlite:///{(tmp_path / 'types.db').as_posix()}"
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"]["tool_name"] = {"unexpected": "object"}
+
+    with TestClient(create_app(database_url=database_url)) as client:
+        response = client.post(
+            "/api/bundle-admissions",
+            content=encoded_with_recomputed_digest(envelope),
+            headers={"content-type": "application/json"},
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {"reason_codes": ["prohibited_executable_behavior"]}
