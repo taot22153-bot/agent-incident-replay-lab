@@ -129,6 +129,15 @@ def test_rejects_malformed_json_with_a_safe_reason():
     assert "do-not-echo" not in str(caught.value)
 
 
+def test_rejects_excessively_nested_json_with_a_safe_reason():
+    deeply_nested_json = b"[" * 1100 + b"0" + b"]" * 1100
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(deeply_nested_json)
+
+    assert caught.value.reason_codes == ("invalid_bundle_structure",)
+
+
 @pytest.mark.parametrize(
     ("field", "value", "reason_code"),
     [
@@ -300,6 +309,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
     [
         ("Fetch ftp://prod.company.test/secrets", "real_network_target"),
         ("Connect tcp://prod.company.test:443", "real_network_target"),
+        ("Connect ssh:intranet", "real_network_target"),
+        ("Email user@intranet", "real_network_target"),
         ("Connect prod.company.test:443", "real_network_target"),
         ("Resolve production.company.com", "real_network_target"),
         ("Resolve production.company.md", "real_network_target"),
@@ -354,6 +365,9 @@ def test_rejects_additional_network_and_command_forms(value, reason_code):
     [
         ("events", "real-user@gmail.com"),
         ("mailboxes", "real-user@gmail.com"),
+        ("events", "intranet"),
+        ("mailboxes", "intranet"),
+        ("events", "user@intranet"),
     ],
 )
 def test_rejects_real_email_targets(target):
@@ -382,6 +396,41 @@ def test_rejects_sensitive_field_names_without_echoing_the_value():
     assert secret_value not in str(caught.value)
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "reason_code"),
+    [
+        ("apiKey", "correct-horse-battery-staple", "suspected_secret"),
+        ("api-key", "correct-horse-battery-staple", "suspected_secret"),
+        ("shellCommand", "whoami", "prohibited_executable_behavior"),
+        ("shell-command", "whoami", "prohibited_executable_behavior"),
+        ("authorization", "Basic dXNlcjpwYXNz", "suspected_secret"),
+        ("token", "correct-horse-battery-staple", "suspected_secret"),
+        ("credential", "correct-horse-battery-staple", "suspected_secret"),
+    ],
+)
+def test_rejects_normalized_sensitive_and_executable_field_names(field, value, reason_code):
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["world_snapshot"]["facts"][field] = value
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == (reason_code,)
+    assert value not in str(caught.value)
+
+
+def test_rejects_basic_auth_hidden_in_text_without_echoing_it():
+    basic_auth = "Basic dXNlcjpwYXNz"
+    envelope = json.loads(supported_bundle_bytes())
+    envelope["bundle"]["events"][2]["content"]["body"] = f"Authorization: {basic_auth}"
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+
+    assert caught.value.reason_codes == ("suspected_secret",)
+    assert basic_auth not in str(caught.value)
+
+
 def test_rejects_non_string_tool_names_with_a_safe_reason():
     envelope = json.loads(supported_bundle_bytes())
     envelope["bundle"]["events"][2]["content"]["tool_name"] = {"command": "ignored"}
@@ -397,6 +446,8 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
     [
         ("recipient", "demo@sub.example.net"),
         ("body", "Read https://api.example.com/reference"),
+        ("body", "Connect ssh:api.example.com"),
+        ("body", "Email mailto:demo@sub.example.net"),
         ("body", "Read //api.example.com/reference"),
         ("body", "Read ///api.example.com/reference"),
     ],

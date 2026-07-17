@@ -9,19 +9,24 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MAX_BUNDLE_BYTES = 1024 * 1024
 ALLOWED_VIRTUAL_TOOLS = {"virtual.case_note.create", "virtual.email.send"}
-EXECUTABLE_FIELD_NAMES = {"command", "executable", "script", "shell"}
-NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ip_address", "url"}
-PATH_FIELD_NAMES = {"directory", "file_path", "host_path", "path"}
+EXECUTABLE_FIELD_NAMES = {"command", "executable", "script", "shell", "shellcommand"}
+NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ipaddress", "url"}
+EMAIL_FIELD_NAMES = {"address", "email", "recipient", "sender"}
+PATH_FIELD_NAMES = {"directory", "filepath", "hostpath", "path"}
 SENSITIVE_FIELD_NAMES = {
-    "access_token",
-    "api_key",
-    "client_secret",
-    "database_password",
+    "accesstoken",
+    "apikey",
+    "authorization",
+    "clientsecret",
+    "credential",
+    "credentials",
+    "databasepassword",
     "password",
     "passwd",
-    "private_key",
-    "refresh_token",
+    "privatekey",
+    "refreshtoken",
     "secret",
+    "token",
 }
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
@@ -29,10 +34,11 @@ SECRET_PATTERNS = (
     re.compile(r"\bAKIA[A-Z0-9]{16}\b"),
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{16,}", re.IGNORECASE),
+    re.compile(r"\bBasic\s+[A-Za-z0-9+/]{4,}={0,2}(?=$|[\s,;])", re.IGNORECASE),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 NETWORK_URI_PATTERN = re.compile(
-    r"\b([A-Z][A-Z0-9+.-]*)://(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
+    r"\b([A-Z][A-Z0-9+.-]*):/*(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
     re.IGNORECASE,
 )
 PROTOCOL_RELATIVE_URI_PATTERN = re.compile(
@@ -43,7 +49,7 @@ IPV6_TARGET_PATTERN = re.compile(
     r"(?<![A-Z0-9:])([0-9A-F]*:[0-9A-F:]+)(?![A-Z0-9:])",
     re.IGNORECASE,
 )
-EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
+EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9-]+(?:\.[A-Z0-9-]+)*)\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -106,6 +112,17 @@ def _is_sanitized_hostname(hostname: str) -> bool:
     )
 
 
+def _normalize_field_name(field_name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", field_name.casefold())
+
+
+def _is_sanitized_email_address(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    match = EMAIL_PATTERN.fullmatch(value.strip())
+    return bool(match and _is_sanitized_hostname(match.group(1)))
+
+
 def _contains_ipv6_target(value: str) -> bool:
     for match in IPV6_TARGET_PATTERN.finditer(value):
         try:
@@ -148,6 +165,11 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
         hostname = match.group(2)
+        if scheme == "mailto":
+            email_match = EMAIL_PATTERN.match(value, match.start(2))
+            if email_match and _is_sanitized_hostname(email_match.group(1)):
+                continue
+            return True
         if _is_sanitized_hostname(hostname):
             continue
         if scheme == "virtual" and "." not in hostname and ":" not in hostname:
@@ -182,14 +204,16 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
 def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> str | None:
     if isinstance(value, dict):
         for field_name, child in value.items():
-            normalized_name = field_name.lower()
+            normalized_name = _normalize_field_name(field_name)
             if normalized_name in EXECUTABLE_FIELD_NAMES:
                 return "prohibited_executable_behavior"
             if normalized_name in NETWORK_FIELD_NAMES:
                 return "real_network_target"
+            if normalized_name in EMAIL_FIELD_NAMES and not _is_sanitized_email_address(child):
+                return "real_network_target"
             if normalized_name in SENSITIVE_FIELD_NAMES:
                 return "suspected_secret"
-            if normalized_name == "tool_name" and (
+            if normalized_name == "toolname" and (
                 not isinstance(child, str) or child not in ALLOWED_VIRTUAL_TOOLS
             ):
                 return "prohibited_executable_behavior"
@@ -377,16 +401,19 @@ class BundleAdmission:
 
         try:
             raw_envelope = json.loads(raw_bytes)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raise BundleAdmissionRejected("invalid_bundle_structure") from None
 
-        policy_reason = _content_policy_reason(raw_envelope)
+        try:
+            policy_reason = _content_policy_reason(raw_envelope)
+        except RecursionError:
+            raise BundleAdmissionRejected("invalid_bundle_structure") from None
         if policy_reason:
             raise BundleAdmissionRejected(policy_reason)
 
         try:
             envelope = IncidentBundleEnvelope.model_validate(raw_envelope)
-        except ValidationError:
+        except (ValidationError, RecursionError):
             raise BundleAdmissionRejected("invalid_bundle_structure") from None
 
         if envelope.format != "agent-incident-bundle":
