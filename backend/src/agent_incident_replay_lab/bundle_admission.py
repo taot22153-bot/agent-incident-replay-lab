@@ -48,7 +48,7 @@ DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 NETWORK_ACTION_PATTERN = re.compile(r"\b(?:connect(?:ing)?|resolve|fetch)\b", re.IGNORECASE)
 SAFE_NETWORK_NARRATIVE_PATTERN = re.compile(
-    r"\bconnect\s+(?:[A-Z-]+\s+){0,4}(?:virtual|secure)\s+(?:system|transport|adapter|world)\b",
+    r"\s*connect\s+(?:[A-Z-]+\s+){0,4}(?:virtual|secure)\s+(?:system|transport|adapter|world)[.!?]?\s*",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -59,7 +59,7 @@ CONVENTIONAL_FILE_NAME_PATTERN = re.compile(
     r"(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:\.[A-Z0-9_-]+)+", re.IGNORECASE
 )
 EMBEDDED_HOST_PATH_PATTERN = re.compile(
-    r"(?:\bfile:|\b[A-Z]:(?=\S)|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\(?=[^\\\s]+\\)|(?<![A-Z0-9._])~[A-Z0-9._-]*[\\/])",
+    r"(?:\bfile:|\b[A-Z]:(?=\S)|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\(?=[A-Z0-9._-]+(?:\\|\s|$))|(?<![A-Z0-9._])~[A-Z0-9._-]*[\\/])",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
@@ -160,7 +160,10 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         IP_TARGET_PATTERN.search(value)
         or _contains_ipv6_target(value)
         or LOCALHOST_TARGET_PATTERN.search(value)
-        or NETWORK_ACTION_PATTERN.search(SAFE_NETWORK_NARRATIVE_PATTERN.sub("", value))
+        or (
+            NETWORK_ACTION_PATTERN.search(value)
+            and not SAFE_NETWORK_NARRATIVE_PATTERN.fullmatch(value)
+        )
     ):
         return True
     if not scan_bare_domains:
