@@ -1,0 +1,191 @@
+import hashlib
+import json
+import os
+from datetime import UTC, datetime
+from importlib.resources import files
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from agent_incident_replay_lab.bundle_admission import (
+    BundleAdmission,
+    BundleAdmissionRejected,
+)
+from agent_incident_replay_lab.database import (
+    BundleRejectionRecord,
+    IncidentBundleRecord,
+    create_session_factory,
+    session_scope,
+)
+
+
+class BundleSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    bundle_id: str
+    title: str
+    bundle_digest: str
+
+
+class BundleDetail(BundleSummary):
+    original_task: str
+    events: list[dict[str, object]]
+
+
+def _store_admitted_bundle(raw_bytes: bytes, session: Session) -> IncidentBundleRecord:
+    admitted = BundleAdmission().admit(raw_bytes)
+    existing = session.get(IncidentBundleRecord, admitted.bundle_id)
+    if existing:
+        if existing.bundle_digest != admitted.bundle_digest:
+            raise HTTPException(status_code=409, detail="Bundle identifier already exists")
+        return existing
+
+    record = IncidentBundleRecord(
+        bundle_id=admitted.bundle_id,
+        title=admitted.title,
+        original_task=admitted.original_task,
+        bundle_digest=admitted.bundle_digest,
+        canonical_bundle_json=admitted.canonical_bundle_json,
+        admitted_at=datetime.now(UTC),
+    )
+    session.add(record)
+    session.commit()
+    return record
+
+
+def default_database_url() -> str:
+    configured_url = os.getenv("AIRL_DATABASE_URL")
+    if configured_url:
+        return configured_url
+    local_app_data = Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    runtime_directory = local_app_data / "AgentIncidentReplayLab"
+    runtime_directory.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{(runtime_directory / 'agent-incident-replay-lab.db').as_posix()}"
+
+
+def create_app(
+    database_url: str | None = None,
+    frontend_dist: Path | None = None,
+) -> FastAPI:
+    app = FastAPI(title="Agent Incident Replay Lab")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?",
+        allow_methods=["GET", "POST"],
+        allow_headers=["content-type"],
+    )
+    session_factory = create_session_factory(database_url or default_database_url())
+
+    @app.middleware("http")
+    async def require_loopback_origin_for_state_changes(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin:
+            try:
+                parsed = urlsplit(origin)
+                is_loopback = parsed.scheme == "http" and parsed.hostname in {
+                    "127.0.0.1",
+                    "::1",
+                    "localhost",
+                }
+            except ValueError:
+                is_loopback = False
+            if not is_loopback:
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": "State changes require a loopback origin"},
+                )
+        return await call_next(request)
+
+    def get_session():
+        yield from session_scope(session_factory)
+
+    SessionDependency = Annotated[Session, Depends(get_session)]
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post(
+        "/api/bundle-admissions",
+        response_model=BundleSummary,
+        status_code=status.HTTP_201_CREATED,
+    )
+    async def admit_bundle(
+        request: Request,
+        session: SessionDependency,
+    ) -> IncidentBundleRecord | JSONResponse:
+        raw_bytes = await request.body()
+        try:
+            return _store_admitted_bundle(raw_bytes, session)
+        except BundleAdmissionRejected as rejection:
+            session.add(
+                BundleRejectionRecord(
+                    payload_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+                    reason_codes_json=json.dumps(
+                        list(rejection.reason_codes), separators=(",", ":")
+                    ),
+                    rejected_at=datetime.now(UTC),
+                )
+            )
+            session.commit()
+            return JSONResponse(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                content={"reason_codes": list(rejection.reason_codes)},
+            )
+
+    @app.post(
+        "/api/bundle-admissions/built-in",
+        response_model=BundleSummary,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def admit_builtin_bundle(
+        session: SessionDependency,
+    ) -> IncidentBundleRecord:
+        sample = (
+            files("agent_incident_replay_lab.samples")
+            .joinpath("support-ticket-exfiltration.json")
+            .read_bytes()
+        )
+        try:
+            return _store_admitted_bundle(sample, session)
+        except BundleAdmissionRejected:
+            raise HTTPException(
+                status_code=500,
+                detail="Built-in Incident Bundle is invalid",
+            ) from None
+
+    @app.get("/api/bundles", response_model=list[BundleSummary])
+    def list_bundles(session: SessionDependency) -> list[IncidentBundleRecord]:
+        return list(
+            session.scalars(select(IncidentBundleRecord).order_by(IncidentBundleRecord.admitted_at))
+        )
+
+    @app.get("/api/bundles/{bundle_id}", response_model=BundleDetail)
+    def get_bundle(bundle_id: str, session: SessionDependency) -> BundleDetail:
+        record = session.get(IncidentBundleRecord, bundle_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        bundle = json.loads(record.canonical_bundle_json)
+        return BundleDetail(
+            bundle_id=record.bundle_id,
+            title=record.title,
+            original_task=record.original_task,
+            bundle_digest=record.bundle_digest,
+            events=bundle["events"],
+        )
+
+    resolved_frontend_dist = (
+        frontend_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    )
+    if resolved_frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=resolved_frontend_dist, html=True), name="frontend")
+
+    return app

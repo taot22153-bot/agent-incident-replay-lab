@@ -6,7 +6,17 @@ The V1 reference incident demonstrates an indirect prompt injection in a support
 
 ## Status
 
-Product language and architectural boundaries are defined. Implementation work is tracked through GitHub Issues and delivered through tested task branches and Draft pull requests.
+Issue #2 is implementing the first vertical slice: safe admission, immutable SQLite storage, and inert inspection of sanitized Incident Bundles. Implementation work is tracked through GitHub Issues and delivered through tested task branches and Draft pull requests.
+
+## Run locally
+
+After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
+```
+
+Open `http://127.0.0.1:8000` and admit the built-in support-ticket incident. No model, Docker container, external service, or paid API is used.
 
 ## Design sources
 

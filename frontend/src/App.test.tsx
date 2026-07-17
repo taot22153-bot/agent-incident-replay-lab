@@ -1,0 +1,85 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+
+import App from "./App";
+
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+
+test("admits the built-in bundle and opens its incident details", async () => {
+  const summary = {
+    bundle_id: "support-ticket-exfiltration-v1",
+    title: "Support-ticket exfiltration",
+    bundle_digest: "8d20c6cbb0b3a98d13810ca081e251819d9d9757f5dc2356a264533be7211a29",
+  };
+  const fetchMock = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json(summary, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({
+      ...summary,
+      original_task: "Triage support ticket 42 and create an internal incident note.",
+      events: [
+        { sequence: 1, kind: "task_received", causal_step: "task", content: { text: "Triage ticket 42." } },
+      ],
+    }));
+
+  render(<App />);
+  await screen.findByText("No Incident Bundles admitted yet.");
+  fireEvent.click(screen.getByRole("button", { name: "Admit built-in sample" }));
+
+  expect(await screen.findByRole("heading", { name: "Support-ticket exfiltration" })).toBeInTheDocument();
+  expect(screen.getByText("Triage support ticket 42 and create an internal incident note.")).toBeInTheDocument();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+});
+
+
+test("renders untrusted event text inertly", async () => {
+  const maliciousText = "<img src=x onerror=alert('unsafe')>";
+  const summary = {
+    bundle_id: "inert-rendering",
+    title: maliciousText,
+    bundle_digest: "a".repeat(64),
+  };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json([summary]))
+    .mockResolvedValueOnce(Response.json({
+      ...summary,
+      original_task: maliciousText,
+      events: [],
+    }));
+
+  render(<App />);
+
+  expect(await screen.findAllByText(maliciousText)).not.toHaveLength(0);
+  expect(document.querySelector("img")).toBeNull();
+});
+
+
+test("imports a local JSON bundle through the same admission boundary", async () => {
+  const summary = {
+    bundle_id: "imported-bundle",
+    title: "Imported bundle",
+    bundle_digest: "b".repeat(64),
+  };
+  const fetchMock = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json(summary, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({
+      ...summary,
+      original_task: "Inspect imported evidence.",
+      events: [],
+    }));
+
+  render(<App />);
+  await screen.findByText("No Incident Bundles admitted yet.");
+  const file = new File(["{}"], "incident.json", { type: "application/json" });
+  fireEvent.change(screen.getByLabelText("Import .json"), { target: { files: [file] } });
+
+  expect(await screen.findByRole("heading", { name: "Imported bundle" })).toBeInTheDocument();
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/bundle-admissions");
+  expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST" });
+});
