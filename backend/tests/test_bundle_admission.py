@@ -268,6 +268,9 @@ def test_rejects_real_targets_or_executable_content_hidden_in_text(field, value,
         "/root/secret.txt",
         "/srv/app/config.json",
         "file:///root/secret.txt",
+        "file:relative.txt",
+        "\\Windows\\System32\\drivers\\etc\\hosts",
+        "~\\secret.txt",
     ],
 )
 def test_rejects_real_host_paths_in_virtual_file_entries(host_path):
@@ -311,6 +314,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Connect intranet", "real_network_target"),
         ("Fetch intranet", "real_network_target"),
         ("Fetch intranet immediately", "real_network_target"),
+        ("Fetch intranet now", "real_network_target"),
+        ("Resolve intranet please", "real_network_target"),
         ("Connect bitly", "real_network_target"),
         ("Fetch supply", "real_network_target"),
         ("Fetch //company.com/secrets", "real_network_target"),
@@ -408,6 +413,7 @@ def test_admits_sanitized_example_subdomains(field, value):
         "12:34:56 UTC",
         "Connect safely to the virtual system",
         "Connect secure transport",
+        "<strong>safe</strong>",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):
@@ -420,11 +426,12 @@ def test_admits_filename_and_time_evidence_as_inert_text(value):
 
 
 def test_admits_a_relative_virtual_file_path():
-    envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["world_snapshot"]["files"] = [
-        {"path": "notes/report.txt", "content": "sanitized evidence"}
-    ]
+    for relative_path in ["notes/report.txt", "./notes/report.txt", "../notes/report.txt"]:
+        envelope = json.loads(supported_bundle_bytes())
+        envelope["bundle"]["world_snapshot"]["files"] = [
+            {"path": relative_path, "content": "sanitized evidence"}
+        ]
 
-    admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
+        admitted = BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
 
-    assert admitted.bundle_id == "support-ticket-exfiltration-v1"
+        assert admitted.bundle_id == "support-ticket-exfiltration-v1"

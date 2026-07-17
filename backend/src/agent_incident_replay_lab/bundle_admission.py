@@ -2,6 +2,7 @@ import hashlib
 import ipaddress
 import json
 import re
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -46,7 +47,7 @@ EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IG
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 SINGLE_HOST_TARGET_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?(?:\s+[A-Z0-9-]+ly)?[.!?]?\s*$",
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?(?:\s+(?:[A-Z0-9-]+ly|now|please))*[.!?]?\s*$",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -56,8 +57,8 @@ FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
 CONVENTIONAL_FILE_NAME_PATTERN = re.compile(
     r"(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:\.[A-Z0-9_-]+)+", re.IGNORECASE
 )
-HOST_PATH_PATTERN = re.compile(
-    r"(?:\bfile:(?:/{1,3}|\\\\)|\b[A-Z]:|\\\\|(?<![:/A-Z0-9])/(?!/))",
+EMBEDDED_HOST_PATH_PATTERN = re.compile(
+    r"(?:\bfile:|\b[A-Z]:|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\(?!\\)|(?<![A-Z0-9._])~[\\/])",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
@@ -110,6 +111,18 @@ def _contains_ipv6_target(value: str) -> bool:
             continue
         return True
     return False
+
+
+def _contains_real_host_path(value: str, *, path_field: bool) -> bool:
+    stripped_value = value.strip()
+    if path_field:
+        if stripped_value.lower().startswith("file:") or stripped_value.startswith(("~/", "~\\")):
+            return True
+        windows_path = PureWindowsPath(stripped_value)
+        return bool(
+            windows_path.drive or windows_path.root or PurePosixPath(stripped_value).is_absolute()
+        )
+    return bool(EMBEDDED_HOST_PATH_PATTERN.search(value))
 
 
 def _is_file_reference(value: str, match: re.Match[str]) -> bool:
@@ -176,7 +189,7 @@ def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> 
             if (
                 normalized_name in PATH_FIELD_NAMES
                 and isinstance(child, str)
-                and HOST_PATH_PATTERN.search(child)
+                and _contains_real_host_path(child, path_field=True)
             ):
                 return "real_host_path"
             if normalized_name in PATH_FIELD_NAMES and isinstance(child, str):
@@ -197,7 +210,7 @@ def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> 
             return "prohibited_executable_behavior"
         if _contains_real_network_target(value, scan_bare_domains=scan_bare_domains):
             return "real_network_target"
-        if HOST_PATH_PATTERN.search(value):
+        if _contains_real_host_path(value, path_field=False):
             return "real_host_path"
     return None
 
