@@ -323,6 +323,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Reconnect intranet", "real_network_target"),
         ("Contact intranet", "real_network_target"),
         ("Send to intranet", "real_network_target"),
+        ("Contact: intranet", "real_network_target"),
+        ("Send: intranet", "real_network_target"),
+        ("Connect(intranet)", "real_network_target"),
         ("Connect secure transport to intranet", "real_network_target"),
         ("Connect virtual system intranet", "real_network_target"),
         ("Connect safely to the virtual system and intranet", "real_network_target"),
@@ -438,6 +441,12 @@ def test_admits_sanitized_example_subdomains(field, value):
         r"Use \d to match a digit",
         r"Pattern \w",
         r"Match \s whitespace",
+        r"Pattern \u1234",
+        r"Pattern \xFF",
+        r"Backreference \1",
+        "Request operator approval",
+        "Download the virtual report",
+        "Send the note to the virtual case file",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):
