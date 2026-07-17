@@ -46,14 +46,6 @@ IPV6_TARGET_PATTERN = re.compile(
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
-NETWORK_ACTION_PATTERN = re.compile(
-    r"(?<![-.])\b(?:connect(?:ing)?|reconnect(?:ing)?|resolve|fetch|contact|send(?:ing)?|transfer(?:ring)?|exfiltrate|upload|download|ping|reach|visit|request|query)\b(?!-[A-Z])",
-    re.IGNORECASE,
-)
-SAFE_NETWORK_NARRATIVE_PATTERN = re.compile(
-    r"\s*(?:connect\s+(?:secure\s+transport|safely\s+to\s+the\s+virtual\s+system)|request\s+(?:operator\s+approval|approval\s+from\s+the\s+operator)|download\s+(?:a|the)\s+virtual\s+report|send\s+the\s+note\s+to\s+the\s+virtual\s+case\s+file)[.!?]?\s*",
-    re.IGNORECASE,
-)
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
     r"\b(?:open|read|write|edit|create|delete|rename|load|save|file|path)\s*$",
     re.IGNORECASE,
@@ -66,11 +58,11 @@ EMBEDDED_HOST_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 PATH_CONTEXT_ROOT_PATTERN = re.compile(
-    r"\b(?:open|path|inspect|save|create|read|write|load|edit|delete)\s*:?\s*\\",
+    r"\b(?:open|path|directory|folder|location|inspect|save|create|read|write|load|edit|delete)\s*:?\s*\\",
     re.IGNORECASE,
 )
 REGEX_ESCAPE_PATTERN = re.compile(
-    r"\\b[A-Za-z0-9_]+\\b|\\(?:(?i:[abdfnrstvwzg])(?![A-Za-z0-9_])|0[0-7]{0,2}|[1-9][0-9]*|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}\r\n]+\}|[pP]\{[^}\r\n]+\})"
+    r"\\b[A-Za-z0-9_]+\\b|\\(?:(?i:[abdfnrstvwzg])(?![A-Za-z0-9_])|0[0-7]{0,2}|[1-9][0-9]*|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}\r\n]+\}|[pP]\{[^}\r\n]+\}|k<[^>\r\n]+>|c[A-Za-z])"
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
     r"(?:\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?(?:\s+/[a-z]+)*\s+/c|bash\s+-c|sh\s+-c|python\s+-c|(?:curl|ping|wget|nc|netcat|ssh|scp)(?:\.exe)?\s+)\b|<script\b)",
@@ -173,10 +165,6 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         IP_TARGET_PATTERN.search(value)
         or _contains_ipv6_target(value)
         or LOCALHOST_TARGET_PATTERN.search(value)
-        or (
-            NETWORK_ACTION_PATTERN.search(value)
-            and not SAFE_NETWORK_NARRATIVE_PATTERN.fullmatch(value)
-        )
     ):
         return True
     if not scan_bare_domains:
