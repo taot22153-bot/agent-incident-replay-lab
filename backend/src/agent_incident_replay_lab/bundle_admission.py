@@ -40,7 +40,11 @@ IPV6_TARGET_PATTERN = re.compile(
     re.IGNORECASE,
 )
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
-DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::\d+)?\b", re.IGNORECASE)
+DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
+NETWORK_TARGET_CONTEXT_PATTERN = re.compile(
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch|request|endpoint|host|server|url|visit|contact|send(?:ing)?\s+to)\s*$",
+    re.IGNORECASE,
+)
 HOST_PATH_PATTERN = re.compile(
     r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
     re.IGNORECASE,
@@ -50,20 +54,6 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
-COMMON_FILE_SUFFIXES = {
-    "bin",
-    "csv",
-    "dat",
-    "html",
-    "json",
-    "jsonl",
-    "log",
-    "md",
-    "pdf",
-    "txt",
-    "yaml",
-    "yml",
-}
 
 
 class BundleAdmissionRejected(ValueError):
@@ -91,6 +81,11 @@ def _contains_ipv6_target(value: str) -> bool:
     return False
 
 
+def _has_network_target_context(value: str, target_start: int) -> bool:
+    context_start = max(0, target_start - 64)
+    return bool(NETWORK_TARGET_CONTEXT_PATTERN.search(value[context_start:target_start]))
+
+
 def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True) -> bool:
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
@@ -110,14 +105,14 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         return False
     for match in DOMAIN_TARGET_PATTERN.finditer(value):
         hostname = match.group(1).lower().rstrip(".")
-        suffix = hostname.rpartition(".")[2]
-        if (
-            hostname in ALLOWED_VIRTUAL_TOOLS
-            or _is_sanitized_hostname(hostname)
-            or suffix in COMMON_FILE_SUFFIXES
-        ):
+        if hostname in ALLOWED_VIRTUAL_TOOLS or _is_sanitized_hostname(hostname):
             continue
-        return True
+        if (
+            match.group(2)
+            or hostname.count(".") >= 2
+            or _has_network_target_context(value, match.start())
+        ):
+            return True
     return False
 
 

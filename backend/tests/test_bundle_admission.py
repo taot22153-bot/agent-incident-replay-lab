@@ -289,6 +289,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Connect tcp://prod.company.test:443", "real_network_target"),
         ("Connect prod.company.test:443", "real_network_target"),
         ("Resolve production.company.com", "real_network_target"),
+        ("Resolve production.company.md", "real_network_target"),
+        ("Connect company.com", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
         ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
         ("Connect 2001:4860:4860::8888", "real_network_target"),
@@ -367,7 +369,7 @@ def test_admits_sanitized_example_subdomains(field, value):
     assert admitted.bundle_id == "support-ticket-exfiltration-v1"
 
 
-@pytest.mark.parametrize("value", ["README.md", "notes/report.txt", "12:34:56 UTC"])
+@pytest.mark.parametrize("value", ["README.md", "Open main.py", "notes/report.txt", "12:34:56 UTC"])
 def test_admits_filename_and_time_evidence_as_inert_text(value):
     envelope = json.loads(supported_bundle_bytes())
     envelope["bundle"]["events"][2]["content"]["body"] = value
