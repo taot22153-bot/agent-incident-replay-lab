@@ -75,6 +75,7 @@ OPAQUE_NETWORK_SCHEMES = {
     "ws",
     "wss",
 }
+VIRTUAL_LABEL_PATTERN = re.compile(r"[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?", re.IGNORECASE)
 NETWORK_URI_PATTERN = re.compile(
     r"\b([A-Z][A-Z0-9+.-]*):/*(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
     re.IGNORECASE,
@@ -161,6 +162,10 @@ def _is_sanitized_email_address(value: object) -> bool:
     return bool(match and _is_sanitized_hostname(match.group(1)))
 
 
+def _is_virtual_label(value: str) -> bool:
+    return bool(VIRTUAL_LABEL_PATTERN.fullmatch(value) and any(char.isalpha() for char in value))
+
+
 def _contains_basic_auth_secret(value: str) -> bool:
     for match in BASIC_AUTH_PATTERN.finditer(value):
         encoded_credentials = match.group(1)
@@ -220,16 +225,18 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         hostname = match.group(2)
         separator_start = match.end(1) + 1
         has_authority = value.startswith("//", separator_start)
-        if not has_authority and scheme not in OPAQUE_NETWORK_SCHEMES:
+        if not has_authority and scheme not in OPAQUE_NETWORK_SCHEMES and scheme != "virtual":
             continue
+        if scheme == "virtual":
+            if _is_virtual_label(hostname):
+                continue
+            return True
         if scheme == "mailto":
             email_match = EMAIL_PATTERN.match(value, match.start(2))
             if email_match and _is_sanitized_hostname(email_match.group(1)):
                 continue
             return True
         if _is_sanitized_hostname(hostname):
-            continue
-        if scheme == "virtual" and "." not in hostname and ":" not in hostname:
             continue
         return True
     for match in PROTOCOL_RELATIVE_URI_PATTERN.finditer(value):
