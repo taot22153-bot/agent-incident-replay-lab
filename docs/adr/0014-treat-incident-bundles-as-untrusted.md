@@ -1,3 +1,5 @@
 # Treat every Incident Bundle as untrusted input
 
 All imported bundles must pass supported-schema, size, event-order, fingerprint, and content-safety admission before Reconstruction or Validation. Bundles cannot contain executable code or real host/network targets, suspicious secret material is reported without echoing it, and all content is rendered as inert text rather than executable HTML, Markdown, or tool arguments.
+
+V1 treats URI forms, email addresses, IP literals, localhost, explicit network-action targets, and dotted tokens as network targets unless they use the reserved `example.com`, `example.net`, `example.org`, or `*.example` namespaces. Relative virtual paths remain admissible in structured path fields. In unstructured text, a dotted token is treated as a file reference only when it is slash-qualified, is a conventional documentation filename, or follows an explicit file action and ends in one of the deliberately inert demo formats: `bin`, `csv`, `dat`, `gz`, `html`, `json`, `jsonl`, `log`, `md`, `pdf`, `py`, `tar`, `toml`, `txt`, `xml`, `yaml`, `yml`, or `zip`. Adding a format changes this trust-boundary contract and requires admission tests.

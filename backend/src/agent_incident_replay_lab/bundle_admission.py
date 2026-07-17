@@ -46,7 +46,7 @@ EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IG
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 SINGLE_HOST_TARGET_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?[.!?]?\s*$",
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+(?![A-Z0-9-]+ly\b)([A-Z0-9-]+)(?::\d+)?\b",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -65,7 +65,26 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
-UNAMBIGUOUS_NETWORK_SUFFIXES = {"com", "net", "org"}
+INERT_FILE_FORMATS = {
+    "bin",
+    "csv",
+    "dat",
+    "gz",
+    "html",
+    "json",
+    "jsonl",
+    "log",
+    "md",
+    "pdf",
+    "py",
+    "tar",
+    "toml",
+    "txt",
+    "xml",
+    "yaml",
+    "yml",
+    "zip",
+}
 
 
 class BundleAdmissionRejected(ValueError):
@@ -96,7 +115,7 @@ def _contains_ipv6_target(value: str) -> bool:
 def _is_file_reference(value: str, match: re.Match[str]) -> bool:
     if match.start() > 0 and value[match.start() - 1] in "/\\":
         return True
-    if match.group(1).rpartition(".")[2].lower() in UNAMBIGUOUS_NETWORK_SUFFIXES:
+    if match.group(1).rpartition(".")[2].lower() not in INERT_FILE_FORMATS:
         return False
     if value.strip() == match.group(1) and CONVENTIONAL_FILE_NAME_PATTERN.fullmatch(match.group(1)):
         return True
