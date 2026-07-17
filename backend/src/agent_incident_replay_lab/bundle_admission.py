@@ -41,16 +41,20 @@ IPV6_TARGET_PATTERN = re.compile(
 )
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
-NETWORK_TARGET_CONTEXT_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch|request|endpoint|host|server|url|visit|contact|send(?:ing)?\s+to)\s*$",
+LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
+FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
+    r"\b(?:open|read|write|edit|create|delete|rename|load|save|file|path)\s*$",
     re.IGNORECASE,
+)
+CONVENTIONAL_FILE_NAME_PATTERN = re.compile(
+    r"(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:\.[A-Z0-9_-]+)+", re.IGNORECASE
 )
 HOST_PATH_PATTERN = re.compile(
     r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
-    r"(?:\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?(?:\s+/[a-z]+)*\s+/c|bash\s+-c|sh\s+-c|python\s+-c)\b|<script\b)",
+    r"(?:\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?(?:\s+/[a-z]+)*\s+/c|bash\s+-c|sh\s+-c|python\s+-c|(?:curl|ping|wget|nc|netcat|ssh|scp)(?:\.exe)?\s+)\b|<script\b)",
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
@@ -81,9 +85,13 @@ def _contains_ipv6_target(value: str) -> bool:
     return False
 
 
-def _has_network_target_context(value: str, target_start: int) -> bool:
-    context_start = max(0, target_start - 64)
-    return bool(NETWORK_TARGET_CONTEXT_PATTERN.search(value[context_start:target_start]))
+def _is_file_reference(value: str, match: re.Match[str]) -> bool:
+    if match.start() > 0 and value[match.start() - 1] in "/\\":
+        return True
+    if value.strip() == match.group(1) and CONVENTIONAL_FILE_NAME_PATTERN.fullmatch(match.group(1)):
+        return True
+    context_start = max(0, match.start() - 64)
+    return bool(FILE_REFERENCE_CONTEXT_PATTERN.search(value[context_start : match.start()]))
 
 
 def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True) -> bool:
@@ -99,7 +107,11 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         if _is_sanitized_hostname(match.group(1)):
             continue
         return True
-    if IP_TARGET_PATTERN.search(value) or _contains_ipv6_target(value):
+    if (
+        IP_TARGET_PATTERN.search(value)
+        or _contains_ipv6_target(value)
+        or LOCALHOST_TARGET_PATTERN.search(value)
+    ):
         return True
     if not scan_bare_domains:
         return False
@@ -107,12 +119,9 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         hostname = match.group(1).lower().rstrip(".")
         if hostname in ALLOWED_VIRTUAL_TOOLS or _is_sanitized_hostname(hostname):
             continue
-        if (
-            match.group(2)
-            or hostname.count(".") >= 2
-            or _has_network_target_context(value, match.start())
-        ):
-            return True
+        if not match.group(2) and _is_file_reference(value, match):
+            continue
+        return True
     return False
 
 

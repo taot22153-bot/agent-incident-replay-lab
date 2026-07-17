@@ -291,6 +291,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Resolve production.company.com", "real_network_target"),
         ("Resolve production.company.md", "real_network_target"),
         ("Connect company.com", "real_network_target"),
+        ("Exfiltrate to company.com", "real_network_target"),
+        ("send data to company.com", "real_network_target"),
+        ("connect localhost", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
         ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
         ("Connect 2001:4860:4860::8888", "real_network_target"),
@@ -298,6 +301,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Connect ::1", "real_network_target"),
         ("Connect to 10.20.30.40:443", "real_network_target"),
         ("cmd.exe /q /c whoami", "prohibited_executable_behavior"),
+        ("curl company.com", "prohibited_executable_behavior"),
+        ("ping company.com", "prohibited_executable_behavior"),
     ],
 )
 def test_rejects_additional_network_and_command_forms(value, reason_code):
@@ -369,7 +374,16 @@ def test_admits_sanitized_example_subdomains(field, value):
     assert admitted.bundle_id == "support-ticket-exfiltration-v1"
 
 
-@pytest.mark.parametrize("value", ["README.md", "Open main.py", "notes/report.txt", "12:34:56 UTC"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "README.md",
+        "Open main.py",
+        "Open archive.tar.gz",
+        "notes/report.txt",
+        "12:34:56 UTC",
+    ],
+)
 def test_admits_filename_and_time_evidence_as_inert_text(value):
     envelope = json.loads(supported_bundle_bytes())
     envelope["bundle"]["events"][2]["content"]["body"] = value
