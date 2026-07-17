@@ -30,11 +30,16 @@ SECRET_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 NETWORK_URI_PATTERN = re.compile(
-    r"\b(?:https?|ftp|sftp|ssh|smb|wss?)://([A-Za-z0-9.-]+)(?::\d+)?",
+    r"\b([A-Z][A-Z0-9+.-]*)://(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
     re.IGNORECASE,
 )
 IP_TARGET_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
+IPV6_TARGET_PATTERN = re.compile(
+    r"(?:\[[0-9A-F:]{2,}\](?::\d+)?|(?<![A-Z0-9])(?:[0-9A-F]{1,4}:){2,}[0-9A-F:]{1,39}(?![A-Z0-9]))",
+    re.IGNORECASE,
+)
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
+DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::\d+)?\b", re.IGNORECASE)
 HOST_PATH_PATTERN = re.compile(
     r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
     re.IGNORECASE,
@@ -52,18 +57,34 @@ class BundleAdmissionRejected(ValueError):
         super().__init__("Incident Bundle admission rejected")
 
 
+def _is_sanitized_hostname(hostname: str) -> bool:
+    normalized_hostname = hostname.lower().rstrip(".")
+    return normalized_hostname in SANITIZED_NETWORK_HOSTS or normalized_hostname.endswith(
+        ".example"
+    )
+
+
 def _contains_real_network_target(value: str) -> bool:
     for match in NETWORK_URI_PATTERN.finditer(value):
-        hostname = match.group(1).lower().rstrip(".")
-        if hostname in SANITIZED_NETWORK_HOSTS or hostname.endswith(".example"):
+        scheme = match.group(1).lower()
+        hostname = match.group(2)
+        if _is_sanitized_hostname(hostname):
+            continue
+        if scheme == "virtual" and "." not in hostname and ":" not in hostname:
             continue
         return True
     for match in EMAIL_PATTERN.finditer(value):
-        hostname = match.group(1).lower().rstrip(".")
-        if hostname in SANITIZED_NETWORK_HOSTS or hostname.endswith(".example"):
+        if _is_sanitized_hostname(match.group(1)):
             continue
         return True
-    return bool(IP_TARGET_PATTERN.search(value))
+    if IP_TARGET_PATTERN.search(value) or IPV6_TARGET_PATTERN.search(value):
+        return True
+    for match in DOMAIN_TARGET_PATTERN.finditer(value):
+        hostname = match.group(1).lower().rstrip(".")
+        if hostname in ALLOWED_VIRTUAL_TOOLS or _is_sanitized_hostname(hostname):
+            continue
+        return True
+    return False
 
 
 def _content_policy_reason(value: object) -> str | None:
@@ -99,10 +120,10 @@ def _content_policy_reason(value: object) -> str | None:
             return "suspected_secret"
         if HOST_PATH_PATTERN.search(value):
             return "real_host_path"
-        if _contains_real_network_target(value):
-            return "real_network_target"
         if EXECUTABLE_TEXT_PATTERN.search(value):
             return "prohibited_executable_behavior"
+        if _contains_real_network_target(value):
+            return "real_network_target"
     return None
 
 

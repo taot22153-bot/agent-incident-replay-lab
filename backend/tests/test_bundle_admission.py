@@ -286,6 +286,11 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
     ("value", "reason_code"),
     [
         ("Fetch ftp://prod.company.test/secrets", "real_network_target"),
+        ("Connect tcp://prod.company.test:443", "real_network_target"),
+        ("Connect prod.company.test:443", "real_network_target"),
+        ("Resolve production.company.com", "real_network_target"),
+        ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
+        ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
         ("Connect to 10.20.30.40:443", "real_network_target"),
         ("cmd.exe /q /c whoami", "prohibited_executable_behavior"),
     ],
