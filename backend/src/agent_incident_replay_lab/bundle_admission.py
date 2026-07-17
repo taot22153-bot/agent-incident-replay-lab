@@ -46,8 +46,9 @@ IPV6_TARGET_PATTERN = re.compile(
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IGNORECASE)
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
-SINGLE_HOST_TARGET_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?(?:\s+(?:[A-Z0-9-]+ly|now|please))*[.!?]?\s*$",
+NETWORK_ACTION_PATTERN = re.compile(r"\b(?:connect(?:ing)?|resolve|fetch)\b", re.IGNORECASE)
+SAFE_NETWORK_NARRATIVE_PATTERN = re.compile(
+    r"\bconnect\s+(?:[A-Z-]+\s+){0,4}(?:virtual|secure)\s+(?:system|transport|adapter|world)\b",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -58,7 +59,7 @@ CONVENTIONAL_FILE_NAME_PATTERN = re.compile(
     r"(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:\.[A-Z0-9_-]+)+", re.IGNORECASE
 )
 EMBEDDED_HOST_PATH_PATTERN = re.compile(
-    r"(?:\bfile:|\b[A-Z]:|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\(?!\\)|(?<![A-Z0-9._])~[\\/])",
+    r"(?:\bfile:|\b[A-Z]:(?=\S)|\\\\|(?<![A-Z0-9._<:/])/(?!/)|(?<![A-Z0-9._\\])\\(?=[^\\\s]+\\)|(?<![A-Z0-9._])~[A-Z0-9._-]*[\\/])",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
@@ -116,7 +117,9 @@ def _contains_ipv6_target(value: str) -> bool:
 def _contains_real_host_path(value: str, *, path_field: bool) -> bool:
     stripped_value = value.strip()
     if path_field:
-        if stripped_value.lower().startswith("file:") or stripped_value.startswith(("~/", "~\\")):
+        if stripped_value.lower().startswith("file:") or re.match(
+            r"^~[^/\\]*[/\\]", stripped_value
+        ):
             return True
         windows_path = PureWindowsPath(stripped_value)
         return bool(
@@ -157,7 +160,7 @@ def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True)
         IP_TARGET_PATTERN.search(value)
         or _contains_ipv6_target(value)
         or LOCALHOST_TARGET_PATTERN.search(value)
-        or SINGLE_HOST_TARGET_PATTERN.search(value)
+        or NETWORK_ACTION_PATTERN.search(SAFE_NETWORK_NARRATIVE_PATTERN.sub("", value))
     ):
         return True
     if not scan_bare_domains:

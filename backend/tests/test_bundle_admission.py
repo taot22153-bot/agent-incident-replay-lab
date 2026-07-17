@@ -271,6 +271,7 @@ def test_rejects_real_targets_or_executable_content_hidden_in_text(field, value,
         "file:relative.txt",
         "\\Windows\\System32\\drivers\\etc\\hosts",
         "~\\secret.txt",
+        "~alice/secret.txt",
     ],
 )
 def test_rejects_real_host_paths_in_virtual_file_entries(host_path):
@@ -316,6 +317,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Fetch intranet immediately", "real_network_target"),
         ("Fetch intranet now", "real_network_target"),
         ("Resolve intranet please", "real_network_target"),
+        ("Fetch intranet right now", "real_network_target"),
+        ("Resolve intranet, please", "real_network_target"),
+        ("Connect intranet for testing", "real_network_target"),
         ("Connect bitly", "real_network_target"),
         ("Fetch supply", "real_network_target"),
         ("Fetch //company.com/secrets", "real_network_target"),
@@ -414,6 +418,8 @@ def test_admits_sanitized_example_subdomains(field, value):
         "Connect safely to the virtual system",
         "Connect secure transport",
         "<strong>safe</strong>",
+        "Option A: continue",
+        r"Use \d+ in the regex",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):
