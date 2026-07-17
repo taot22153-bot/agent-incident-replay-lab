@@ -323,6 +323,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Connect secure transport to intranet", "real_network_target"),
         ("Connect virtual system intranet", "real_network_target"),
         ("Connect safely to the virtual system and intranet", "real_network_target"),
+        ("Connect intranet to the secure system", "real_network_target"),
+        ("Connect bitly to secure system", "real_network_target"),
         ("Connect bitly", "real_network_target"),
         ("Fetch supply", "real_network_target"),
         ("Fetch //company.com/secrets", "real_network_target"),
@@ -425,6 +427,9 @@ def test_admits_sanitized_example_subdomains(field, value):
         "<strong>safe</strong>",
         "Option A: continue",
         r"Use \d+ in the regex",
+        r"Use \d to match a digit",
+        r"Pattern \w",
+        r"Match \s whitespace",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):
