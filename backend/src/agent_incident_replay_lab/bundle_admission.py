@@ -25,6 +25,7 @@ EXECUTABLE_FIELD_NAMES = {
 EXECUTABLE_FIELD_WORDS = {"cmd", "command", "executable", "powershell", "pwsh", "script", "shell"}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ipaddress", "url"}
 NETWORK_FIELD_WORDS = {"endpoint", "host", "hostname", "url"}
+NETWORK_ADDRESS_QUALIFIERS = {"callback", "destination", "remote", "service", "source", "target"}
 EMAIL_FIELD_NAMES = {"address", "email", "recipient", "sender"}
 PATH_FIELD_NAMES = {"directory", "filepath", "hostpath", "path"}
 SENSITIVE_FIELD_NAMES = {
@@ -53,6 +54,7 @@ SENSITIVE_FIELD_WORDS = {
     "secret",
     "token",
 }
+SENSITIVE_FIELD_WORD_PAIRS = ({"api", "key"}, {"private", "key"})
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bgh[opsu]_[A-Za-z0-9]{20,}\b"),
@@ -96,7 +98,10 @@ IPV6_TARGET_PATTERN = re.compile(
     re.IGNORECASE,
 )
 EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9-]+(?:\.[A-Z0-9-]+)*)\b", re.IGNORECASE)
-DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
+DOMAIN_TARGET_PATTERN = re.compile(
+    r"(?<![\w.-])((?:[^\W_][\w-]*\.)+[^\W_][\w-]*)(?::(\d+))?(?![\w.-])",
+    re.IGNORECASE,
+)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
     r"\b(?:open|read|write|edit|create|delete|rename|load|save|file|path)\s*$",
@@ -121,6 +126,7 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
+UNICODE_DOT_TRANSLATION = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 INERT_FILE_FORMATS = {
     "bin",
     "csv",
@@ -176,9 +182,11 @@ def _is_executable_field_name(field_name: str) -> bool:
 
 
 def _is_sensitive_field_name(field_name: str) -> bool:
+    words = _field_name_words(field_name)
     return bool(
         _normalize_field_name(field_name) in SENSITIVE_FIELD_NAMES
-        or _field_name_words(field_name) & SENSITIVE_FIELD_WORDS
+        or words & SENSITIVE_FIELD_WORDS
+        or any(pair.issubset(words) for pair in SENSITIVE_FIELD_WORD_PAIRS)
     )
 
 
@@ -187,7 +195,8 @@ def _is_network_field_name(field_name: str) -> bool:
     return bool(
         _normalize_field_name(field_name) in NETWORK_FIELD_NAMES
         or words & NETWORK_FIELD_WORDS
-        or {"ip", "address"}.issubset(words)
+        or "ip" in words
+        or ("address" in words and bool(words & NETWORK_ADDRESS_QUALIFIERS))
     )
 
 
@@ -330,6 +339,7 @@ def _is_file_reference(value: str, match: re.Match[str]) -> bool:
 
 
 def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True) -> bool:
+    value = value.translate(UNICODE_DOT_TRANSLATION)
     safe_uri_spans: list[tuple[int, int]] = []
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
