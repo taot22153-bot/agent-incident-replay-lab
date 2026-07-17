@@ -260,11 +260,19 @@ def test_rejects_real_targets_or_executable_content_hidden_in_text(field, value,
     assert caught.value.reason_codes == (reason_code,)
 
 
-def test_rejects_real_host_paths_in_virtual_file_entries():
+@pytest.mark.parametrize(
+    "host_path",
+    [
+        "C:\\Users\\Alice\\secret.txt",
+        "C:secret.txt",
+        "/root/secret.txt",
+        "/srv/app/config.json",
+        "file:///root/secret.txt",
+    ],
+)
+def test_rejects_real_host_paths_in_virtual_file_entries(host_path):
     envelope = json.loads(supported_bundle_bytes())
-    envelope["bundle"]["world_snapshot"]["files"] = [
-        {"path": "C:\\Users\\Alice\\secret.txt", "content": "classified"}
-    ]
+    envelope["bundle"]["world_snapshot"]["files"] = [{"path": host_path, "content": "classified"}]
 
     with pytest.raises(BundleAdmissionRejected) as caught:
         BundleAdmission().admit(encoded_with_recomputed_digest(envelope))
@@ -303,6 +311,8 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Connect intranet", "real_network_target"),
         ("Fetch intranet", "real_network_target"),
         ("Fetch intranet immediately", "real_network_target"),
+        ("Connect bitly", "real_network_target"),
+        ("Fetch supply", "real_network_target"),
         ("Fetch //company.com/secrets", "real_network_target"),
         ("Fetch ///company.com/secrets", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
@@ -397,6 +407,7 @@ def test_admits_sanitized_example_subdomains(field, value):
         "notes/report.txt",
         "12:34:56 UTC",
         "Connect safely to the virtual system",
+        "Connect secure transport",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):

@@ -46,7 +46,7 @@ EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IG
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 SINGLE_HOST_TARGET_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+(?![A-Z0-9-]+ly\b)([A-Z0-9-]+)(?::\d+)?\b",
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?(?:\s+[A-Z0-9-]+ly)?[.!?]?\s*$",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -57,7 +57,7 @@ CONVENTIONAL_FILE_NAME_PATTERN = re.compile(
     r"(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:\.[A-Z0-9_-]+)+", re.IGNORECASE
 )
 HOST_PATH_PATTERN = re.compile(
-    r"(?:\b[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+[\\/]|(?:^|\s)/(?:Users|home|etc|var|opt|tmp)/)",
+    r"(?:\bfile:(?:/{1,3}|\\\\)|\b[A-Z]:|\\\\|(?<![:/A-Z0-9])/(?!/))",
     re.IGNORECASE,
 )
 EXECUTABLE_TEXT_PATTERN = re.compile(
@@ -193,12 +193,12 @@ def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> 
     elif isinstance(value, str):
         if any(pattern.search(value) for pattern in SECRET_PATTERNS):
             return "suspected_secret"
-        if HOST_PATH_PATTERN.search(value):
-            return "real_host_path"
         if EXECUTABLE_TEXT_PATTERN.search(value):
             return "prohibited_executable_behavior"
         if _contains_real_network_target(value, scan_bare_domains=scan_bare_domains):
             return "real_network_target"
+        if HOST_PATH_PATTERN.search(value):
+            return "real_host_path"
     return None
 
 
