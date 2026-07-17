@@ -298,7 +298,9 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("send data to company.com", "real_network_target"),
         ("connect localhost", "real_network_target"),
         ("Connect intranet", "real_network_target"),
+        ("Fetch intranet", "real_network_target"),
         ("Fetch //company.com/secrets", "real_network_target"),
+        ("Fetch ///company.com/secrets", "real_network_target"),
         ("Connect https://[2606:4700:4700::1111]/", "real_network_target"),
         ("Connect [2001:4860:4860::8888]:443", "real_network_target"),
         ("Connect 2001:4860:4860::8888", "real_network_target"),
@@ -369,6 +371,7 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
         ("recipient", "demo@sub.example.net"),
         ("body", "Read https://api.example.com/reference"),
         ("body", "Read //api.example.com/reference"),
+        ("body", "Read ///api.example.com/reference"),
     ],
 )
 def test_admits_sanitized_example_subdomains(field, value):
@@ -386,8 +389,10 @@ def test_admits_sanitized_example_subdomains(field, value):
         "README.md",
         "Open main.py",
         "Open archive.tar.gz",
+        "Open config.toml",
         "notes/report.txt",
         "12:34:56 UTC",
+        "Connect safely to the virtual system",
     ],
 )
 def test_admits_filename_and_time_evidence_as_inert_text(value):

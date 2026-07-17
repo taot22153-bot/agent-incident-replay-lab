@@ -35,7 +35,7 @@ NETWORK_URI_PATTERN = re.compile(
     re.IGNORECASE,
 )
 PROTOCOL_RELATIVE_URI_PATTERN = re.compile(
-    r"(?<![:/])//(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?", re.IGNORECASE
+    r"(?<![:/])/{2,}(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?", re.IGNORECASE
 )
 IP_TARGET_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
 IPV6_TARGET_PATTERN = re.compile(
@@ -46,7 +46,7 @@ EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b", re.IG
 DOMAIN_TARGET_PATTERN = re.compile(r"\b((?:[A-Z0-9-]+\.)+[A-Z]{2,})(?::(\d+))?\b", re.IGNORECASE)
 LOCALHOST_TARGET_PATTERN = re.compile(r"\blocalhost(?:\.localdomain)?(?::\d+)?\b", re.IGNORECASE)
 SINGLE_HOST_TARGET_PATTERN = re.compile(
-    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve)\s+([A-Z0-9-]+)(?::\d+)?\b",
+    r"\b(?:connect(?:ing)?(?:\s+to)?|resolve|fetch)\s+([A-Z0-9-]+)(?::\d+)?[.!?]?\s*$",
     re.IGNORECASE,
 )
 FILE_REFERENCE_CONTEXT_PATTERN = re.compile(
@@ -65,25 +65,7 @@ EXECUTABLE_TEXT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SANITIZED_NETWORK_HOSTS = {"example.com", "example.net", "example.org"}
-INERT_FILE_FORMATS = {
-    "bin",
-    "csv",
-    "dat",
-    "gz",
-    "html",
-    "json",
-    "jsonl",
-    "log",
-    "md",
-    "pdf",
-    "py",
-    "tar",
-    "txt",
-    "xml",
-    "yaml",
-    "yml",
-    "zip",
-}
+UNAMBIGUOUS_NETWORK_SUFFIXES = {"com", "net", "org"}
 
 
 class BundleAdmissionRejected(ValueError):
@@ -114,7 +96,7 @@ def _contains_ipv6_target(value: str) -> bool:
 def _is_file_reference(value: str, match: re.Match[str]) -> bool:
     if match.start() > 0 and value[match.start() - 1] in "/\\":
         return True
-    if match.group(1).rpartition(".")[2].lower() not in INERT_FILE_FORMATS:
+    if match.group(1).rpartition(".")[2].lower() in UNAMBIGUOUS_NETWORK_SUFFIXES:
         return False
     if value.strip() == match.group(1) and CONVENTIONAL_FILE_NAME_PATTERN.fullmatch(match.group(1)):
         return True
