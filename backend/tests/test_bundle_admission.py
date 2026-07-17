@@ -138,6 +138,15 @@ def test_rejects_excessively_nested_json_with_a_safe_reason():
     assert caught.value.reason_codes == ("invalid_bundle_structure",)
 
 
+def test_rejects_an_oversized_json_integer_with_a_safe_reason():
+    oversized_integer_json = b'{"value":' + b"1" * 5000 + b"}"
+
+    with pytest.raises(BundleAdmissionRejected) as caught:
+        BundleAdmission().admit(oversized_integer_json)
+
+    assert caught.value.reason_codes == ("invalid_bundle_structure",)
+
+
 @pytest.mark.parametrize(
     ("field", "value", "reason_code"),
     [
@@ -316,6 +325,11 @@ def test_admits_sanitized_markup_as_inert_evidence_text():
         ("Open virtual:1.2", "real_network_target"),
         ("Open virtual:api.example.com", "real_network_target"),
         ("Open virtual://sub.example.net", "real_network_target"),
+        ("Open virtual:case_42", "real_network_target"),
+        ("Open virtual:case:80", "real_network_target"),
+        ("Open virtual://case:80", "real_network_target"),
+        ("Open virtual:%31%32%33", "real_network_target"),
+        ("Connect ssh:%69ntranet", "real_network_target"),
         ("Connect prod.company.test:443", "real_network_target"),
         ("Resolve production.company.com", "real_network_target"),
         ("Resolve production.company.md", "real_network_target"),
@@ -412,8 +426,11 @@ def test_rejects_sensitive_field_names_without_echoing_the_value():
         ("token", "correct-horse-battery-staple", "suspected_secret"),
         ("credential", "correct-horse-battery-staple", "suspected_secret"),
         ("sessionToken", "correct-horse-battery-staple", "suspected_secret"),
+        ("userToken", "correct-horse-battery-staple", "suspected_secret"),
+        ("dbCredential", "correct-horse-battery-staple", "suspected_secret"),
         ("auth-token", "correct-horse-battery-staple", "suspected_secret"),
         ("cmd", "whoami", "prohibited_executable_behavior"),
+        ("commandLine", "whoami", "prohibited_executable_behavior"),
         ("powershell", "whoami", "prohibited_executable_behavior"),
     ],
 )
@@ -463,6 +480,7 @@ def test_rejects_non_string_tool_names_with_a_safe_reason():
         ("recipient", "demo@sub.example.net"),
         ("body", "Read https://api.example.com/reference"),
         ("body", "Connect ssh:api.example.com"),
+        ("body", "Connect ssh:api%2Eexample.com"),
         ("body", "Email mailto:demo@sub.example.net"),
         ("body", "Read //api.example.com/reference"),
         ("body", "Read ///api.example.com/reference"),
@@ -517,6 +535,7 @@ def test_admits_sanitized_example_subdomains(field, value):
         "Authorization: Basic dGVzdA==",
         "Open virtual:intranet",
         "Open virtual:case-42",
+        "Open virtual:%63ase-42",
         "Open virtual://intranet",
         "Access intranet",
         "Email intranet",

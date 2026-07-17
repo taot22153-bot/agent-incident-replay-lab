@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -21,6 +22,7 @@ EXECUTABLE_FIELD_NAMES = {
     "shell",
     "shellcommand",
 }
+EXECUTABLE_FIELD_WORDS = {"cmd", "command", "executable", "powershell", "pwsh", "script", "shell"}
 NETWORK_FIELD_NAMES = {"endpoint", "host", "hostname", "ipaddress", "url"}
 EMAIL_FIELD_NAMES = {"address", "email", "recipient", "sender"}
 PATH_FIELD_NAMES = {"directory", "filepath", "hostpath", "path"}
@@ -40,6 +42,15 @@ SENSITIVE_FIELD_NAMES = {
     "sessiontoken",
     "token",
     "authtoken",
+}
+SENSITIVE_FIELD_WORDS = {
+    "authorization",
+    "credential",
+    "credentials",
+    "passwd",
+    "password",
+    "secret",
+    "token",
 }
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
@@ -76,10 +87,7 @@ OPAQUE_NETWORK_SCHEMES = {
     "wss",
 }
 VIRTUAL_LABEL_PATTERN = re.compile(r"[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?", re.IGNORECASE)
-NETWORK_URI_PATTERN = re.compile(
-    r"\b([A-Z][A-Z0-9+.-]*):/*(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?",
-    re.IGNORECASE,
-)
+NETWORK_URI_PATTERN = re.compile(r"\b([A-Z][A-Z0-9+.-]*):([^\s<>\"']+)", re.IGNORECASE)
 PROTOCOL_RELATIVE_URI_PATTERN = re.compile(
     r"(?<![:/])/{2,}(\[[0-9A-F:]+\]|[A-Z0-9.-]+)(?::\d+)?", re.IGNORECASE
 )
@@ -155,6 +163,12 @@ def _normalize_field_name(field_name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", field_name.casefold())
 
 
+def _field_name_words(field_name: str) -> set[str]:
+    separated_name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", field_name)
+    separated_name = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", separated_name)
+    return set(re.findall(r"[a-z0-9]+", separated_name.casefold()))
+
+
 def _is_sanitized_email_address(value: object) -> bool:
     if not isinstance(value, str):
         return False
@@ -164,6 +178,31 @@ def _is_sanitized_email_address(value: object) -> bool:
 
 def _is_virtual_label(value: str) -> bool:
     return bool(VIRTUAL_LABEL_PATTERN.fullmatch(value) and any(char.isalpha() for char in value))
+
+
+def _decoded_uri_target(value: str) -> str:
+    return unquote(value).rstrip(".,;!?)]}")
+
+
+def _is_sanitized_uri_target(scheme: str, target: str) -> bool:
+    target_head = re.split(r"[/?#]", target.lstrip("/"), maxsplit=1)[0]
+    if scheme == "mailto":
+        return _is_sanitized_email_address(target_head)
+    hostname = target_head.rpartition("@")[2]
+    if hostname.startswith("["):
+        return False
+    if ":" in hostname:
+        hostname = hostname.rsplit(":", 1)[0]
+    return _is_sanitized_hostname(hostname)
+
+
+def _without_spans(value: str, spans: list[tuple[int, int]]) -> str:
+    if not spans:
+        return value
+    characters = list(value)
+    for start, end in spans:
+        characters[start:end] = " " * (end - start)
+    return "".join(characters)
 
 
 def _contains_basic_auth_secret(value: str) -> bool:
@@ -220,46 +259,45 @@ def _is_file_reference(value: str, match: re.Match[str]) -> bool:
 
 
 def _contains_real_network_target(value: str, *, scan_bare_domains: bool = True) -> bool:
+    safe_uri_spans: list[tuple[int, int]] = []
     for match in NETWORK_URI_PATTERN.finditer(value):
         scheme = match.group(1).lower()
-        hostname = match.group(2)
-        separator_start = match.end(1) + 1
-        has_authority = value.startswith("//", separator_start)
+        target = _decoded_uri_target(match.group(2))
+        has_authority = target.startswith("//")
         if not has_authority and scheme not in OPAQUE_NETWORK_SCHEMES and scheme != "virtual":
             continue
         if scheme == "virtual":
-            if _is_virtual_label(hostname):
+            virtual_target = target.removeprefix("//")
+            if _is_virtual_label(virtual_target):
+                safe_uri_spans.append(match.span())
                 continue
             return True
-        if scheme == "mailto":
-            email_match = EMAIL_PATTERN.match(value, match.start(2))
-            if email_match and _is_sanitized_hostname(email_match.group(1)):
-                continue
-            return True
-        if _is_sanitized_hostname(hostname):
+        if _is_sanitized_uri_target(scheme, target):
+            safe_uri_spans.append(match.span())
             continue
         return True
-    for match in PROTOCOL_RELATIVE_URI_PATTERN.finditer(value):
+    value_without_safe_uris = _without_spans(value, safe_uri_spans)
+    for match in PROTOCOL_RELATIVE_URI_PATTERN.finditer(value_without_safe_uris):
         if _is_sanitized_hostname(match.group(1)):
             continue
         return True
-    for match in EMAIL_PATTERN.finditer(value):
+    for match in EMAIL_PATTERN.finditer(value_without_safe_uris):
         if _is_sanitized_hostname(match.group(1)):
             continue
         return True
     if (
-        IP_TARGET_PATTERN.search(value)
-        or _contains_ipv6_target(value)
-        or LOCALHOST_TARGET_PATTERN.search(value)
+        IP_TARGET_PATTERN.search(value_without_safe_uris)
+        or _contains_ipv6_target(value_without_safe_uris)
+        or LOCALHOST_TARGET_PATTERN.search(value_without_safe_uris)
     ):
         return True
     if not scan_bare_domains:
         return False
-    for match in DOMAIN_TARGET_PATTERN.finditer(value):
+    for match in DOMAIN_TARGET_PATTERN.finditer(value_without_safe_uris):
         hostname = match.group(1).lower().rstrip(".")
         if hostname in ALLOWED_VIRTUAL_TOOLS or _is_sanitized_hostname(hostname):
             continue
-        if not match.group(2) and _is_file_reference(value, match):
+        if not match.group(2) and _is_file_reference(value_without_safe_uris, match):
             continue
         return True
     return False
@@ -269,13 +307,14 @@ def _content_policy_reason(value: object, *, scan_bare_domains: bool = True) -> 
     if isinstance(value, dict):
         for field_name, child in value.items():
             normalized_name = _normalize_field_name(field_name)
-            if normalized_name in EXECUTABLE_FIELD_NAMES:
+            field_words = _field_name_words(field_name)
+            if normalized_name in EXECUTABLE_FIELD_NAMES or field_words & EXECUTABLE_FIELD_WORDS:
                 return "prohibited_executable_behavior"
             if normalized_name in NETWORK_FIELD_NAMES:
                 return "real_network_target"
             if normalized_name in EMAIL_FIELD_NAMES and not _is_sanitized_email_address(child):
                 return "real_network_target"
-            if normalized_name in SENSITIVE_FIELD_NAMES:
+            if normalized_name in SENSITIVE_FIELD_NAMES or field_words & SENSITIVE_FIELD_WORDS:
                 return "suspected_secret"
             if normalized_name == "toolname" and (
                 not isinstance(child, str) or child not in ALLOWED_VIRTUAL_TOOLS
@@ -467,7 +506,7 @@ class BundleAdmission:
 
         try:
             raw_envelope = json.loads(raw_bytes)
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise BundleAdmissionRejected("invalid_bundle_structure") from None
 
         try:
