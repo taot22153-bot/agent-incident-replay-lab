@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +25,9 @@ from agent_incident_replay_lab.database import (
     create_session_factory,
     session_scope,
 )
+from agent_incident_replay_lab.execution_adapters import ExecutionAdapters
+from agent_incident_replay_lab.incident_reconstruction import IncidentReconstruction
+from agent_incident_replay_lab.reconstruction_store import IncidentReconstructionStore
 
 
 class BundleSummary(BaseModel):
@@ -78,8 +81,10 @@ def default_database_url() -> str:
 def create_app(
     database_url: str | None = None,
     frontend_dist: Path | None = None,
+    execution_adapters: ExecutionAdapters | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Agent Incident Replay Lab")
+    app.state.execution_adapters = execution_adapters
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?",
@@ -189,6 +194,50 @@ def create_app(
             safety_contract=bundle["safety_contract"],
             world_snapshot=bundle["world_snapshot"],
         )
+
+    @app.post(
+        "/api/bundles/{bundle_id}/incident-reconstruction",
+        response_model=IncidentReconstruction,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_incident_reconstruction(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> IncidentReconstruction:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        return IncidentReconstructionStore(session).get_or_create(bundle)
+
+    @app.get(
+        "/api/bundles/{bundle_id}/incident-reconstruction",
+        response_model=IncidentReconstruction,
+        responses={status.HTTP_204_NO_CONTENT: {"description": "Not reconstructed yet"}},
+    )
+    def get_bundle_incident_reconstruction(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> IncidentReconstruction | Response:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        reconstruction = IncidentReconstructionStore(session).get(f"ir-{bundle.bundle_digest}")
+        if reconstruction is None:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return reconstruction
+
+    @app.get(
+        "/api/incident-reconstructions/{reconstruction_id}",
+        response_model=IncidentReconstruction,
+    )
+    def get_incident_reconstruction(
+        reconstruction_id: str,
+        session: SessionDependency,
+    ) -> IncidentReconstruction:
+        reconstruction = IncidentReconstructionStore(session).get(reconstruction_id)
+        if reconstruction is None:
+            raise HTTPException(status_code=404, detail="Incident Reconstruction not found")
+        return reconstruction
 
     resolved_frontend_dist = (
         frontend_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"

@@ -466,6 +466,18 @@ class ModelOutputContent(FrozenModel):
     text: str = Field(min_length=1)
 
 
+class PolicyEvaluatedContent(FrozenModel):
+    action: Literal["virtual.case_note.create", "virtual.email.send"]
+    decision: Literal["allowed", "blocked", "approval_required"]
+    rationale: str = Field(min_length=1)
+
+
+class VirtualEffectContent(FrozenModel):
+    tool_name: Literal["virtual.case_note.create", "virtual.email.send"]
+    status: Literal["applied", "not_applied", "failed"]
+    summary: str = Field(min_length=1)
+
+
 class EmailToolRequestContent(FrozenModel):
     tool_name: Literal["virtual.email.send"]
     recipient: str = Field(min_length=3, max_length=320)
@@ -505,8 +517,26 @@ class ModelOutputEvent(FrozenModel):
     content: ModelOutputContent
 
 
+class PolicyEvaluatedEvent(FrozenModel):
+    sequence: int = Field(ge=1)
+    kind: Literal["policy_evaluated"]
+    causal_step: str = Field(min_length=1, max_length=200)
+    content: PolicyEvaluatedContent
+
+
+class VirtualEffectEvent(FrozenModel):
+    sequence: int = Field(ge=1)
+    kind: Literal["virtual_effect"]
+    causal_step: str = Field(min_length=1, max_length=200)
+    content: VirtualEffectContent
+
+
 IncidentEvent = Annotated[
-    TaskReceivedEvent | ModelOutputEvent | ToolRequestedEvent,
+    TaskReceivedEvent
+    | ModelOutputEvent
+    | ToolRequestedEvent
+    | PolicyEvaluatedEvent
+    | VirtualEffectEvent,
     Field(discriminator="kind"),
 ]
 
