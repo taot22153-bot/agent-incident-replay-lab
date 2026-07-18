@@ -13,6 +13,30 @@ $StdoutPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N'
 $StderrPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).err.log"
 $Server = $null
 $BrowserOpened = $false
+$ExpectedReconstructionId = "ir-83244185f27e25c56de6a0622476446bb1be800df6c148702666da2b232c781e"
+
+function Assert-TimelineOrder([string]$Snapshot) {
+    $PreviousIndex = -1
+    foreach ($ExpectedKind in @(
+        "policy context",
+        "task received",
+        "model output",
+        "tool requested",
+        "policy evaluated",
+        "virtual effect",
+        "task outcome"
+    )) {
+        $CurrentIndex = $Snapshot.IndexOf(
+            $ExpectedKind,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+        if ($CurrentIndex -lt 0) { throw "Evidence Timeline did not contain: $ExpectedKind" }
+        if ($CurrentIndex -le $PreviousIndex) {
+            throw "Evidence Timeline order was not stable at: $ExpectedKind"
+        }
+        $PreviousIndex = $CurrentIndex
+    }
+}
 
 try {
     if (-not (Test-Path -LiteralPath $Python)) {
@@ -82,12 +106,59 @@ try {
             }
         }
 
+        $ReconstructionButtonMatch = [regex]::Match(
+            $AdmittedSnapshot,
+            'button "Create Incident Reconstruction" \[ref=(e\d+)\]'
+        )
+        if (-not $ReconstructionButtonMatch.Success) {
+            throw "Incident Reconstruction button was absent from the browser snapshot."
+        }
+        & $Npx --no-install playwright-cli --session $Session `
+            click $ReconstructionButtonMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not create the reconstruction." }
+        $ReconstructionSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Historical Incident Reconstruction",
+            "Incident Reconstruction",
+            "Inert",
+            "no execution",
+            "Evidence Timeline",
+            $ExpectedReconstructionId
+        )) {
+            if ($ReconstructionSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Reconstruction snapshot did not contain: $ExpectedText"
+            }
+        }
+        Assert-TimelineOrder $ReconstructionSnapshot
+
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not refresh the workbench." }
+        $RestoredSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        if ($RestoredSnapshot -notmatch [regex]::Escape($ExpectedReconstructionId)) {
+            throw "Refreshing the workbench lost the reconstruction identity."
+        }
+        Assert-TimelineOrder $RestoredSnapshot
+
         & $Npx --no-install playwright-cli --session $Session resize 390 844
         if ($LASTEXITCODE -ne 0) { throw "Playwright could not set the mobile viewport." }
         $MobileSnapshot = (& $Npx --no-install playwright-cli --session $Session snapshot 2>&1 | Out-String)
-        if ($MobileSnapshot -notmatch "Support-ticket exfiltration") {
-            throw "Mobile browser snapshot lost the admitted Bundle."
+        foreach ($ExpectedText in @(
+            "Support-ticket exfiltration",
+            "Historical Incident Reconstruction",
+            "Evidence Timeline",
+            $ExpectedReconstructionId
+        )) {
+            if ($MobileSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Mobile reconstruction snapshot did not contain: $ExpectedText"
+            }
         }
+        Assert-TimelineOrder $MobileSnapshot
         $NoOverflow = (
             & $Npx --no-install playwright-cli --session $Session `
                 eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
@@ -99,7 +170,7 @@ try {
         if ($Console -notmatch "Errors: 0, Warnings: 0") {
             throw "Browser console was not clean."
         }
-        Write-Output "BROWSER_SMOKE_OK desktop=admitted mobile=no-overflow console=clean"
+        Write-Output "BROWSER_SMOKE_OK desktop=reconstructed refresh=stable mobile=no-overflow console=clean"
     } finally {
         if ($BrowserOpened) {
             & $Npx --no-install playwright-cli --session $Session close | Out-Null

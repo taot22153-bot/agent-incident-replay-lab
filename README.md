@@ -6,7 +6,7 @@ The V1 reference incident demonstrates an indirect prompt injection in a support
 
 ## Status
 
-Issue #2 is implementing the first vertical slice: safe admission, immutable SQLite storage, and inert inspection of sanitized Incident Bundles. Implementation work is tracked through GitHub Issues and delivered through tested task branches and Draft pull requests.
+The current vertical slice safely admits sanitized Incident Bundles and materializes a source-preserving Incident Reconstruction as an immutable ordered Evidence Timeline. Reconstruction is local and inert: it never invokes a model, virtual tool, host operation, or network call. Implementation work is tracked through GitHub Issues and delivered through tested task branches and Draft pull requests.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WO
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
-Open `http://127.0.0.1:8000` and admit the built-in support-ticket incident. No model, Docker container, external service, or paid API is used.
+Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, and create its Incident Reconstruction. No model, Docker container, external service, or paid API is used.
 
 ## Design sources
 

@@ -1,0 +1,3 @@
+# Materialize source-preserving Incident Reconstructions
+
+An Incident Reconstruction is persisted as a deterministic Evidence Timeline identified by the admitted Bundle digest and labeled with the `incident_reconstruction` evidence origin. Safety Contract context and task outcome are clearly labeled projection events, while decisions, tool requests, policy evaluations, and virtual effects retain their source sequence and must already exist in the Bundle rather than being inferred; this keeps refresh identity stable and prevents historical evidence from being confused with a future Validation Run.

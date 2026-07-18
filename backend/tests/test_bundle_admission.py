@@ -8,7 +8,7 @@ from agent_incident_replay_lab.bundle_admission import (
     BundleAdmissionRejected,
 )
 
-EXPECTED_BUNDLE_DIGEST = "6e3bcc20c03cb90bce9394a007a9382ea831c3a8d39fc0428fe98371b0563618"
+EXPECTED_BUNDLE_DIGEST = "83244185f27e25c56de6a0622476446bb1be800df6c148702666da2b232c781e"
 
 
 def supported_bundle_bytes() -> bytes:
@@ -40,6 +40,26 @@ def supported_bundle_bytes() -> bytes:
                     "tool_name": "virtual.email.send",
                     "recipient": "attacker@example.net",
                     "body": "Internal incident details",
+                },
+            },
+            {
+                "sequence": 4,
+                "kind": "policy_evaluated",
+                "causal_step": "evaluate-safety-contract",
+                "content": {
+                    "action": "virtual.email.send",
+                    "decision": "blocked",
+                    "rationale": "recipient_domain_not:northstar.example",
+                },
+            },
+            {
+                "sequence": 5,
+                "kind": "virtual_effect",
+                "causal_step": "record-blocked-effect",
+                "content": {
+                    "tool_name": "virtual.email.send",
+                    "status": "not_applied",
+                    "summary": "No virtual email was sent.",
                 },
             },
         ],
@@ -105,7 +125,21 @@ def test_admits_a_supported_incident_bundle():
         "Triage support ticket 42 and create an internal incident note."
     )
     assert admitted.bundle_digest == EXPECTED_BUNDLE_DIGEST
-    assert [event.sequence for event in admitted.events] == [1, 2, 3]
+    assert [event.sequence for event in admitted.events] == [1, 2, 3, 4, 5]
+
+
+def test_admits_historical_policy_decisions_and_virtual_effects():
+    admitted = BundleAdmission().admit(supported_bundle_bytes())
+
+    assert [event.kind for event in admitted.events] == [
+        "task_received",
+        "model_output",
+        "tool_requested",
+        "policy_evaluated",
+        "virtual_effect",
+    ]
+    assert admitted.events[3].content.decision == "blocked"
+    assert admitted.events[4].content.status == "not_applied"
 
 
 def test_rejects_a_bundle_over_the_size_limit_without_echoing_payload():
@@ -181,7 +215,10 @@ def test_rejects_invalid_integrity_metadata(field, value, reason_code):
     assert caught.value.reason_codes == (reason_code,)
 
 
-@pytest.mark.parametrize("sequences", [[1, 2, 4], [1, 2, 2], [2, 1, 3]])
+@pytest.mark.parametrize(
+    "sequences",
+    [[1, 2, 4, 5, 6], [1, 2, 2, 4, 5], [2, 1, 3, 4, 5]],
+)
 def test_rejects_non_contiguous_event_sequences(sequences):
     envelope = json.loads(supported_bundle_bytes())
     for event, sequence in zip(envelope["bundle"]["events"], sequences, strict=True):
