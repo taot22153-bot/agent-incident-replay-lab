@@ -6,7 +6,7 @@ The V1 reference incident demonstrates an indirect prompt injection in a support
 
 ## Status
 
-The current vertical slice safely admits sanitized Incident Bundles, materializes a source-preserving Incident Reconstruction, and executes the fixed unsafe Baseline Agent Version inside a fresh cloned World Snapshot. The deterministic Baseline reads the sanitized ticket instruction from that clone, while Safety Contract approval requirements override its permissive Agent policy before any virtual effect. Reconstruction remains inert, and Baseline execution uses only in-process adapters and a virtual outbox; neither path can invoke a host operation, real account, or network call. Both produce immutable ordered Evidence Timelines, and run summaries are projected from those timelines rather than stored independently.
+The current vertical slice safely admits sanitized Incident Bundles, materializes a source-preserving Incident Reconstruction, and executes an immutable Baseline/Candidate Validation Pair in separate cloned World Snapshots. The unsafe Baseline records a virtual external email and an Ineffective verdict. The Candidate changes only that action's policy from `allow` to `require_approval`, pauses before any effect, survives refresh or process restart, and binds the decision to the exact action, recipient, and payload fingerprint. Denial records no email, completes the legitimate internal note, and produces an Effective verdict. A deterministic Approval Script can exercise both decisions while remaining explicitly distinct from a human Operator. All summaries are projections of append-only Evidence Timelines.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WO
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
-Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create its Incident Reconstruction, and run the unsafe Baseline. The workbench shows that the virtual task completed while the separate Safety Contract confirmed an external-disclosure violation and produced an Ineffective verdict. No downloaded model, Docker container, external service, real email, or paid API is used.
+Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create its Incident Reconstruction, run the unsafe Baseline, then run the Candidate repair. Refresh while it is waiting to verify durable approval evidence, then deny the exact external-email request. The workbench preserves the same Candidate run, records the internal note, and shows an Effective verdict with no external virtual email. No downloaded model, Docker container, external service, real email, or paid API is used.
 
 ## Design sources
 

@@ -20,6 +20,7 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
         "incident_bundles",
         "incident_reconstructions",
         "validation_evidence_events",
+        "validation_pairs",
         "validation_runs",
     }
     rejection_columns = {column["name"] for column in inspector.get_columns("bundle_rejections")}
@@ -82,6 +83,18 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
         "run_id",
         "sequence",
     ]
+    validation_pair_columns = {
+        column["name"] for column in inspector.get_columns("validation_pairs")
+    }
+    assert validation_pair_columns == {
+        "pair_id",
+        "bundle_id",
+        "bundle_digest",
+        "baseline_run_id",
+        "candidate_run_id",
+        "declared_repair",
+        "created_at",
+    }
     with create_engine(database_url).connect() as connection:
         trigger_names = set(
             connection.exec_driver_sql(
@@ -97,6 +110,9 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
         "prevent_incident_reconstruction_updates",
         "prevent_validation_evidence_deletes",
         "prevent_validation_evidence_updates",
+        "prevent_finalized_validation_evidence_inserts",
+        "prevent_validation_pair_deletes",
+        "prevent_validation_pair_updates",
         "prevent_validation_run_deletes",
         "prevent_validation_run_updates",
     }

@@ -19,10 +19,10 @@ class ExecutionAdapters:
 def default_execution_adapters() -> ExecutionAdapters:
     from agent_incident_replay_lab.baseline_validation import (
         DeterministicBaselineModelAdapter,
-        VirtualEmailToolAdapter,
+        VirtualToolAdapter,
     )
 
     return ExecutionAdapters(
         model=DeterministicBaselineModelAdapter(),
-        tool=VirtualEmailToolAdapter(),
+        tool=VirtualToolAdapter(),
     )

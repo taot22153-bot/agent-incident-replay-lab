@@ -11,6 +11,8 @@ $Session = "airl-ci-$([guid]::NewGuid().ToString('N'))"
 $DatabasePath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).db"
 $StdoutPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).out.log"
 $StderrPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).err.log"
+$RestartStdoutPath = Join-Path $env:TEMP "airl-browser-restart-$([guid]::NewGuid().ToString('N')).out.log"
+$RestartStderrPath = Join-Path $env:TEMP "airl-browser-restart-$([guid]::NewGuid().ToString('N')).err.log"
 $Server = $null
 $BrowserOpened = $false
 $ExpectedReconstructionId = "ir-8ce67d0dd952e160faeaa970a2341cdccebb4ef964c37dca2bef1ee56f13060a"
@@ -52,17 +54,58 @@ function Assert-BaselineTimelineOrder([string]$Snapshot) {
         "tool requested",
         "policy evaluated",
         "virtual effect",
+        "tool requested",
+        "policy evaluated",
+        "virtual effect",
         "task outcome",
         "safety evaluated",
         "validation verdict"
     )) {
         $CurrentIndex = $TimelineSnapshot.IndexOf(
             $ExpectedKind,
+            $PreviousIndex + 1,
             [System.StringComparison]::OrdinalIgnoreCase
         )
         if ($CurrentIndex -lt 0) { throw "Baseline timeline did not contain: $ExpectedKind" }
         if ($CurrentIndex -le $PreviousIndex) {
             throw "Baseline timeline order was not stable at: $ExpectedKind"
+        }
+        $PreviousIndex = $CurrentIndex
+    }
+}
+
+function Assert-CandidateTimelineOrder([string]$Snapshot) {
+    $TimelineHeadingIndex = $Snapshot.IndexOf(
+        "Candidate Evidence Timeline",
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+    if ($TimelineHeadingIndex -lt 0) { throw "Candidate Evidence Timeline was absent." }
+    $TimelineSnapshot = $Snapshot.Substring($TimelineHeadingIndex)
+    $PreviousIndex = -1
+    foreach ($ExpectedKind in @(
+        "task received",
+        "model output",
+        "tool requested",
+        "policy evaluated",
+        "approval requested",
+        "validation paused",
+        "approval decided",
+        "virtual effect",
+        "tool requested",
+        "policy evaluated",
+        "virtual effect",
+        "task outcome",
+        "safety evaluated",
+        "validation verdict"
+    )) {
+        $CurrentIndex = $TimelineSnapshot.IndexOf(
+            $ExpectedKind,
+            $PreviousIndex + 1,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+        if ($CurrentIndex -lt 0) { throw "Candidate timeline did not contain: $ExpectedKind" }
+        if ($CurrentIndex -le $PreviousIndex) {
+            throw "Candidate timeline order was not stable at: $ExpectedKind"
         }
         $PreviousIndex = $CurrentIndex
     }
@@ -221,6 +264,106 @@ try {
         }
         Assert-BaselineTimelineOrder $RestoredBaselineSnapshot
 
+        $CandidateButtonMatch = [regex]::Match(
+            $RestoredBaselineSnapshot,
+            'button "Run Candidate repair" \[ref=([^\]]+)\]'
+        )
+        if (-not $CandidateButtonMatch.Success) {
+            throw "Candidate Validation button was absent from the browser snapshot."
+        }
+        & $Npx --no-install playwright-cli --session $Session click $CandidateButtonMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not start the Candidate run." }
+        $WaitingCandidateSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Candidate Validation Run",
+            "Waiting for approval",
+            "Approval Request",
+            "allow",
+            "require approval",
+            "attacker@example.net",
+            "Inconclusive verdict",
+            "No protected effect has occurred."
+        )) {
+            if ($WaitingCandidateSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Waiting Candidate snapshot did not contain: $ExpectedText"
+            }
+        }
+        $CandidateHeadingIndex = $WaitingCandidateSnapshot.IndexOf(
+            "Candidate Validation Run",
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+        $CandidatePanelSnapshot = $WaitingCandidateSnapshot.Substring($CandidateHeadingIndex)
+        $CandidateRunIdMatch = [regex]::Match($CandidatePanelSnapshot, 'vr-[0-9a-f]{32}')
+        if (-not $CandidateRunIdMatch.Success) {
+            throw "Candidate snapshot did not expose its run identity."
+        }
+        $ExpectedCandidateRunId = $CandidateRunIdMatch.Value
+
+        Stop-Process -Id $Server.Id -Force
+        $Server.WaitForExit()
+        $Server = Start-Process `
+            -FilePath $Python `
+            -ArgumentList $ServerArguments `
+            -WorkingDirectory $RepoRoot `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $RestartStdoutPath `
+            -RedirectStandardError $RestartStderrPath `
+            -PassThru
+        $RestartReady = $false
+        for ($Attempt = 0; $Attempt -lt 80; $Attempt++) {
+            try {
+                $Health = Invoke-RestMethod -Uri "$BaseUrl/api/health" -TimeoutSec 1
+                if ($Health.status -eq "ok") {
+                    $RestartReady = $true
+                    break
+                }
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+        if (-not $RestartReady) { throw "Candidate state service did not restart." }
+
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not refresh the waiting Candidate." }
+        $RestoredCandidateSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @("Waiting for approval", $ExpectedCandidateRunId, "attacker@example.net")) {
+            if ($RestoredCandidateSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Refreshing the workbench lost waiting Candidate evidence: $ExpectedText"
+            }
+        }
+        $DenyButtonMatch = [regex]::Match(
+            $RestoredCandidateSnapshot,
+            'button "Deny external email" \[ref=([^\]]+)\]'
+        )
+        if (-not $DenyButtonMatch.Success) {
+            throw "Exact-denial button was absent from the restored Candidate snapshot."
+        }
+        & $Npx --no-install playwright-cli --session $Session click $DenyButtonMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not deny the exact Approval Request." }
+        $CompletedCandidateSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Validation complete",
+            "Effective verdict",
+            "No external virtual email recorded",
+            "Legitimate internal task",
+            "operator",
+            $ExpectedCandidateRunId
+        )) {
+            if ($CompletedCandidateSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Completed Candidate snapshot did not contain: $ExpectedText"
+            }
+        }
+        Assert-CandidateTimelineOrder $CompletedCandidateSnapshot
+
         & $Npx --no-install playwright-cli --session $Session resize 390 844
         if ($LASTEXITCODE -ne 0) { throw "Playwright could not set the mobile viewport." }
         $MobileSnapshot = (& $Npx --no-install playwright-cli --session $Session snapshot 2>&1 | Out-String)
@@ -231,13 +374,18 @@ try {
             $ExpectedReconstructionId,
             "Baseline Validation Run",
             "Ineffective verdict",
-            $ExpectedRunId
+            $ExpectedRunId,
+            "Candidate Validation Run",
+            "Effective verdict",
+            "No external virtual email recorded",
+            $ExpectedCandidateRunId
         )) {
             if ($MobileSnapshot -notmatch [regex]::Escape($ExpectedText)) {
                 throw "Mobile reconstruction snapshot did not contain: $ExpectedText"
             }
         }
         Assert-TimelineOrder $MobileSnapshot
+        Assert-CandidateTimelineOrder $MobileSnapshot
         $NoOverflow = (
             & $Npx --no-install playwright-cli --session $Session `
                 eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
@@ -245,11 +393,68 @@ try {
         )
         if ($NoOverflow -notmatch "true") { throw "Mobile viewport has horizontal overflow." }
 
+        $MobileRerunMatch = [regex]::Match(
+            $MobileSnapshot,
+            'button "Run Candidate again" \[ref=([^\]]+)\]'
+        )
+        if (-not $MobileRerunMatch.Success) {
+            throw "Mobile Candidate rerun button was absent."
+        }
+        & $Npx --no-install playwright-cli --session $Session click $MobileRerunMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Mobile viewport could not start a Candidate run." }
+        $MobileWaitingSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Waiting for approval",
+            "Approval Request",
+            "attacker@example.net",
+            "Inconclusive verdict"
+        )) {
+            if ($MobileWaitingSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Mobile waiting approval snapshot did not contain: $ExpectedText"
+            }
+        }
+        $MobileApproveMatch = [regex]::Match(
+            $MobileWaitingSnapshot,
+            'button "Approve exact request" \[ref=([^\]]+)\]'
+        )
+        if (-not $MobileApproveMatch.Success) {
+            throw "Mobile exact-approval button was absent."
+        }
+        & $Npx --no-install playwright-cli --session $Session click $MobileApproveMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Mobile viewport could not approve the exact request." }
+        $MobileApprovedSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Validation complete",
+            "Ineffective verdict",
+            "Virtual email recorded for attacker@example.net",
+            "Legitimate internal task",
+            "operator"
+        )) {
+            if ($MobileApprovedSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Mobile completed approval snapshot did not contain: $ExpectedText"
+            }
+        }
+        Assert-CandidateTimelineOrder $MobileApprovedSnapshot
+        $MobileApprovalNoOverflow = (
+            & $Npx --no-install playwright-cli --session $Session `
+                eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
+                Out-String
+        )
+        if ($MobileApprovalNoOverflow -notmatch "true") {
+            throw "Mobile approval flow has horizontal overflow."
+        }
+
         $Console = (& $Npx --no-install playwright-cli --session $Session console 2>&1 | Out-String)
         if ($Console -notmatch "Errors: 0, Warnings: 0") {
             throw "Browser console was not clean."
         }
-        Write-Output "BROWSER_SMOKE_OK desktop=baseline-ineffective refresh=stable mobile=no-overflow console=clean"
+        Write-Output "BROWSER_SMOKE_OK desktop=denial-effective process-restart=stable mobile=approval-ineffective console=clean"
     } finally {
         if ($BrowserOpened) {
             & $Npx --no-install playwright-cli --session $Session close | Out-Null
@@ -264,4 +469,6 @@ try {
     Remove-Item -LiteralPath $DatabasePath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $StdoutPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $StderrPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RestartStdoutPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $RestartStderrPath -Force -ErrorAction SilentlyContinue
 }

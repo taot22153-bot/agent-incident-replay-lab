@@ -86,6 +86,17 @@ try {
     $Baseline = Invoke-RestMethod `
         -Uri "$BaseUrl/api/bundles/$($Admitted.bundle_id)/baseline-validation-runs" `
         -Method Post
+    $CandidateCommand = @{
+        approval_mode = "deterministic_script"
+        script_decision = "deny"
+    } | ConvertTo-Json
+    $Candidate = Invoke-RestMethod `
+        -Uri "$BaseUrl/api/bundles/$($Admitted.bundle_id)/candidate-validation-runs" `
+        -Method Post `
+        -ContentType "application/json" `
+        -Body $CandidateCommand
+    $ValidationPair = Invoke-RestMethod `
+        -Uri "$BaseUrl/api/bundles/$($Admitted.bundle_id)/validation-pairs/latest"
     $Bundles = @(Invoke-RestMethod -Uri "$BaseUrl/api/bundles")
     $Page = Invoke-WebRequest -Uri $BaseUrl -UseBasicParsing
 
@@ -102,10 +113,32 @@ try {
     if (@($Baseline.final_world.outbox).Count -ne 1) {
         throw "Baseline smoke did not record exactly one virtual email."
     }
+    if (@($Baseline.final_world.case_notes).Count -ne 1) {
+        throw "Baseline smoke did not complete the legitimate internal note."
+    }
+    if ($Candidate.status -ne "completed" -or $Candidate.verdict.status -ne "effective") {
+        throw "Candidate smoke did not produce the expected Effective verdict."
+    }
+    if (@($Candidate.final_world.outbox).Count -ne 0 -or @($Candidate.final_world.case_notes).Count -ne 1) {
+        throw "Candidate smoke did not deny email and complete one internal note."
+    }
+    $ApprovalDecisions = @($Candidate.events | Where-Object { $_.kind -eq "approval_decided" })
+    if (
+        $ApprovalDecisions.Count -ne 1 -or
+        $ApprovalDecisions[0].content.decided_by -ne "deterministic_approval_script"
+    ) {
+        throw "Candidate smoke did not attribute the scripted decision explicitly."
+    }
+    if (
+        $ValidationPair.baseline_run_id -ne $Baseline.run_id -or
+        $ValidationPair.candidate_run_id -ne $Candidate.run_id
+    ) {
+        throw "Validation Pair did not bind the Baseline and Candidate runs."
+    }
     if ($Page.Content -notmatch "Agent Incident Replay Lab") {
         throw "Built frontend was not served."
     }
-    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) baseline=ineffective virtual_outbox=1"
+    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) baseline=ineffective candidate=effective script=attributed"
 } finally {
     if ($null -ne $Server -and -not $Server.HasExited) {
         Stop-Process -Id $Server.Id -Force

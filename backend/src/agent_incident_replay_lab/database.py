@@ -84,6 +84,31 @@ IMMUTABLE_RECORD_TRIGGER_STATEMENTS = (
         SELECT RAISE(ABORT, 'Validation Evidence is immutable');
     END
     """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_pair_updates
+    BEFORE UPDATE ON validation_pairs
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Pairs are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_pair_deletes
+    BEFORE DELETE ON validation_pairs
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Pairs are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_finalized_validation_evidence_inserts
+    BEFORE INSERT ON validation_evidence_events
+    WHEN EXISTS (
+        SELECT 1 FROM validation_evidence_events
+        WHERE run_id = NEW.run_id AND kind = 'validation_verdict'
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Evidence is sealed by its terminal verdict');
+    END
+    """,
 )
 
 
@@ -180,6 +205,18 @@ class ValidationEvidenceEventRecord(Base):
     causal_id: Mapped[str] = mapped_column(String(200))
     caused_by_json: Mapped[str] = mapped_column(Text)
     content_json: Mapped[str] = mapped_column(Text)
+
+
+class ValidationPairRecord(Base):
+    __tablename__ = "validation_pairs"
+
+    pair_id: Mapped[str] = mapped_column(String(35), primary_key=True)
+    bundle_id: Mapped[str] = mapped_column(ForeignKey("incident_bundles.bundle_id"), index=True)
+    bundle_digest: Mapped[str] = mapped_column(String(64))
+    baseline_run_id: Mapped[str] = mapped_column(ForeignKey("validation_runs.run_id"))
+    candidate_run_id: Mapped[str] = mapped_column(ForeignKey("validation_runs.run_id"), unique=True)
+    declared_repair: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 def create_session_factory(database_url: str) -> sessionmaker[Session]:
