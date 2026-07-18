@@ -26,9 +26,24 @@ $MobileRuntimeScreenshot = Join-Path $RuntimeScreenshotDirectory "validation-rep
 $DesktopDocumentationScreenshot = Join-Path $DocumentationScreenshotDirectory "validation-report-desktop.png"
 $MobileDocumentationScreenshot = Join-Path $DocumentationScreenshotDirectory "validation-report-mobile.png"
 $DocumentationHashesBefore = @{}
+
+function Get-Sha256Hex([string]$Path) {
+    $Stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $Hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return ([System.BitConverter]::ToString($Hasher.ComputeHash($Stream))).Replace("-", "")
+        } finally {
+            $Hasher.Dispose()
+        }
+    } finally {
+        $Stream.Dispose()
+    }
+}
+
 foreach ($Path in @($DesktopDocumentationScreenshot, $MobileDocumentationScreenshot)) {
     if (Test-Path -LiteralPath $Path) {
-        $DocumentationHashesBefore[$Path] = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash
+        $DocumentationHashesBefore[$Path] = Get-Sha256Hex $Path
     }
 }
 
@@ -595,7 +610,7 @@ try {
                 -Force
         } else {
             foreach ($Path in $DocumentationHashesBefore.Keys) {
-                $HashAfter = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash
+                $HashAfter = Get-Sha256Hex $Path
                 if ($HashAfter -cne $DocumentationHashesBefore[$Path]) {
                     throw "Browser acceptance mutated a committed documentation screenshot."
                 }
