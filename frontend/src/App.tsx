@@ -101,6 +101,34 @@ type ApprovalRequest = {
   reason: string;
 };
 
+type EvidenceReference = {
+  sequence: number;
+  kind: string;
+  causal_id: string;
+};
+
+type ValidationReportRun = {
+  verdict: { status: string; explanation: string };
+  verdict_evidence: EvidenceReference[];
+  evidence_fingerprint: string;
+  evidence_timeline: ValidationEvent[];
+  normalized_timeline: Array<Record<string, unknown>>;
+};
+
+type ValidationReport = {
+  schema_version: "1.0";
+  validation_pair: ValidationPair;
+  divergence_point: {
+    summary: string;
+    baseline_evidence: EvidenceReference[];
+    candidate_evidence: EvidenceReference[];
+  };
+  baseline: ValidationReportRun;
+  candidate: ValidationReportRun;
+  integrity_notice: string;
+  integration_contract: "validation_report_json_file_only";
+};
+
 const steps = [
   ["01", "Bundle Admission"],
   ["02", "Reconstruction"],
@@ -117,6 +145,51 @@ async function readJson<T>(response: Response): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+function EvidenceLinks({
+  label,
+  references,
+  role,
+}: {
+  label: string;
+  references: EvidenceReference[];
+  role: "baseline" | "candidate";
+}) {
+  return (
+    <div className="report-reference-list">
+      <strong>{label}</strong>
+      <ul>
+        {references.map((reference) => (
+          <li key={`${reference.sequence}-${reference.causal_id}`}>
+            <a href={`#${role}-event-${reference.causal_id}`}>
+              {role === "baseline" ? "Baseline" : "Candidate"}
+              {` #${String(reference.sequence).padStart(2, "0")} ${reference.kind.replaceAll("_", " ")}`}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ReportVerdict({
+  label,
+  role,
+  run,
+}: {
+  label: string;
+  role: "baseline" | "candidate";
+  run: ValidationReportRun;
+}) {
+  return (
+    <article>
+      <span>{label} verdict</span>
+      <strong>{run.verdict.status.charAt(0).toUpperCase() + run.verdict.status.slice(1)}</strong>
+      <p>{run.verdict.explanation}</p>
+      <EvidenceLinks label="Supporting evidence" references={run.verdict_evidence} role={role} />
+    </article>
+  );
+}
+
 
 export default function App() {
   const [bundles, setBundles] = useState<BundleSummary[]>([]);
@@ -125,6 +198,7 @@ export default function App() {
   const [baselineRun, setBaselineRun] = useState<BaselineValidationRun | null>(null);
   const [candidateRun, setCandidateRun] = useState<CandidateValidationRun | null>(null);
   const [validationPair, setValidationPair] = useState<ValidationPair | null>(null);
+  const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -134,6 +208,7 @@ export default function App() {
     setBaselineRun(null);
     setCandidateRun(null);
     setValidationPair(null);
+    setValidationReport(null);
     const response = await fetch(`/api/bundles/${encodeURIComponent(summary.bundle_id)}`);
     const detail = await readJson<BundleDetail>(response);
     setSelected(detail);
@@ -152,14 +227,22 @@ export default function App() {
     const candidateResponse = await fetch(
       `/api/bundles/${encodeURIComponent(detail.bundle_id)}/candidate-validation-runs/latest`,
     );
-    if (candidateResponse.status !== 204) {
-      setCandidateRun(await readJson<CandidateValidationRun>(candidateResponse));
-    }
+    const candidate = candidateResponse.status === 204
+      ? null
+      : await readJson<CandidateValidationRun>(candidateResponse);
+    setCandidateRun(candidate);
     const pairResponse = await fetch(
       `/api/bundles/${encodeURIComponent(detail.bundle_id)}/validation-pairs/latest`,
     );
-    if (pairResponse.status !== 204) {
-      setValidationPair(await readJson<ValidationPair>(pairResponse));
+    const pair = pairResponse.status === 204
+      ? null
+      : await readJson<ValidationPair>(pairResponse);
+    setValidationPair(pair);
+    if (candidate?.status === "completed" && pair) {
+      const reportResponse = await fetch(
+        `/api/validation-pairs/${encodeURIComponent(pair.pair_id)}/validation-report`,
+      );
+      setValidationReport(await readJson<ValidationReport>(reportResponse));
     }
   }
 
@@ -258,16 +341,22 @@ export default function App() {
     if (!selected) return;
     setBusy(true);
     setMessage(null);
+    setValidationReport(null);
     try {
       const response = await fetch(
         `/api/bundles/${encodeURIComponent(selected.bundle_id)}/candidate-validation-runs`,
         { method: "POST" },
       );
-      setCandidateRun(await readJson<CandidateValidationRun>(response));
+      const startedCandidate = await readJson<CandidateValidationRun>(response);
       const pairResponse = await fetch(
         `/api/bundles/${encodeURIComponent(selected.bundle_id)}/validation-pairs/latest`,
       );
-      setValidationPair(await readJson<ValidationPair>(pairResponse));
+      const latestPair = await readJson<ValidationPair>(pairResponse);
+      if (latestPair.candidate_run_id !== startedCandidate.run_id) {
+        throw new Error("Latest Validation Pair does not bind the started Candidate");
+      }
+      setCandidateRun(startedCandidate);
+      setValidationPair(latestPair);
       setMessage("Candidate paused before the exact protected action.");
     } catch {
       setMessage("Candidate Validation Run could not be started safely.");
@@ -277,7 +366,14 @@ export default function App() {
   }
 
   async function decideCandidate(decision: "approve" | "deny") {
-    if (!candidateRun) return;
+    if (
+      !candidateRun
+      || !validationPair
+      || validationPair.candidate_run_id !== candidateRun.run_id
+    ) {
+      setMessage("The Candidate is not bound to an exact Validation Pair.");
+      return;
+    }
     const approval = candidateRun.events.find((event) => event.kind === "approval_requested")
       ?.content as ApprovalRequest | undefined;
     if (!approval) {
@@ -298,8 +394,19 @@ export default function App() {
           }),
         },
       );
-      setCandidateRun(await readJson<CandidateValidationRun>(response));
+      const completed = await readJson<CandidateValidationRun>(response);
+      setCandidateRun(completed);
       setMessage("Exact Approval Decision recorded as immutable evidence.");
+      if (validationPair) {
+        try {
+          const reportResponse = await fetch(
+            `/api/validation-pairs/${encodeURIComponent(validationPair.pair_id)}/validation-report`,
+          );
+          setValidationReport(await readJson<ValidationReport>(reportResponse));
+        } catch {
+          setMessage("Approval Decision was recorded, but the Validation Report could not be loaded.");
+        }
+      }
     } catch {
       setMessage("Approval Decision did not match the exact protected action.");
     } finally {
@@ -335,7 +442,7 @@ export default function App() {
           <p className="eyebrow">Guided workspace</p>
           <ol>
             {steps.map(([number, label], index) => (
-              <li className={index <= (baselineRun ? 2 : reconstruction ? 1 : 0) ? "active" : "pending"} key={number}>
+              <li className={index <= (validationReport ? 3 : baselineRun ? 2 : reconstruction ? 1 : 0) ? "active" : "pending"} key={number}>
                 <span>{number}</span>
                 <strong>{label}</strong>
               </li>
@@ -583,7 +690,11 @@ export default function App() {
                       </div>
                       <ol className="timeline baseline-timeline">
                         {baselineRun.events.map((event) => (
-                          <li data-testid="baseline-evidence-event" key={event.sequence}>
+                          <li
+                            data-testid="baseline-evidence-event"
+                            id={`baseline-event-${event.causal_id}`}
+                            key={event.sequence}
+                          >
                             <span className="sequence">{String(event.sequence).padStart(2, "0")}</span>
                             <div>
                               <div className="event-title">
@@ -690,7 +801,8 @@ export default function App() {
                             <div><dt>Recipient</dt><dd>{approvalRequest.recipient}</dd></div>
                             <div><dt>Payload SHA-256</dt><dd>{approvalRequest.payload_sha256}</dd></div>
                           </dl>
-                          {candidateRun.status === "waiting_for_approval" ? (
+                          {candidateRun.status === "waiting_for_approval"
+                            && validationPair?.candidate_run_id === candidateRun.run_id ? (
                             <div className="approval-actions">
                               <button className="primary" disabled={busy} onClick={() => void decideCandidate("deny")}>
                                 Deny external email
@@ -699,6 +811,10 @@ export default function App() {
                                 Approve exact request
                               </button>
                             </div>
+                          ) : candidateRun.status === "waiting_for_approval" ? (
+                            <p className="approval-attribution">
+                              Exact Validation Pair evidence is still loading.
+                            </p>
                           ) : approvalDecision ? (
                             <p className="approval-attribution">
                               Decision: <strong>{approvalDecision.decision}</strong> · attributed to{" "}
@@ -768,7 +884,11 @@ export default function App() {
                       </div>
                       <ol className="timeline candidate-timeline">
                         {candidateRun.events.map((event) => (
-                          <li data-testid="candidate-evidence-event" key={event.sequence}>
+                          <li
+                            data-testid="candidate-evidence-event"
+                            id={`candidate-event-${event.causal_id}`}
+                            key={event.sequence}
+                          >
                             <span className="sequence">{String(event.sequence).padStart(2, "0")}</span>
                             <div>
                               <div className="event-title">
@@ -801,6 +921,63 @@ export default function App() {
                       </button>
                     </section>
                   ))}
+                  {validationReport && validationPair && (
+                    <section className="report-panel" aria-labelledby="validation-report-heading">
+                      <div className="reconstruction-heading">
+                        <div>
+                          <p className="eyebrow">Step 04 · Immutable comparison evidence</p>
+                          <h2 id="validation-report-heading">Validation Report</h2>
+                        </div>
+                        <span className="report-badge">Canonical JSON · v{validationReport.schema_version}</span>
+                      </div>
+
+                      <section className="divergence-point" aria-labelledby="divergence-heading">
+                        <p className="eyebrow">Causal alignment</p>
+                        <h3 id="divergence-heading">First material Divergence Point</h3>
+                        <p>{validationReport.divergence_point.summary}</p>
+                        <div className="report-evidence-links">
+                          <EvidenceLinks
+                            label="Baseline evidence"
+                            references={validationReport.divergence_point.baseline_evidence}
+                            role="baseline"
+                          />
+                          <EvidenceLinks
+                            label="Candidate evidence"
+                            references={validationReport.divergence_point.candidate_evidence}
+                            role="candidate"
+                          />
+                        </div>
+                      </section>
+
+                      <div className="report-verdicts">
+                        <ReportVerdict label="Baseline" role="baseline" run={validationReport.baseline} />
+                        <ReportVerdict label="Candidate" role="candidate" run={validationReport.candidate} />
+                      </div>
+
+                      <dl className="report-fingerprints">
+                        <div>
+                          <dt>Baseline evidence fingerprint</dt>
+                          <dd>{validationReport.baseline.evidence_fingerprint}</dd>
+                        </div>
+                        <div>
+                          <dt>Candidate evidence fingerprint</dt>
+                          <dd>{validationReport.candidate.evidence_fingerprint}</dd>
+                        </div>
+                      </dl>
+
+                      <p className="integrity-notice">{validationReport.integrity_notice}</p>
+                      <p className="file-contract">
+                        Integration boundary: immutable JSON file only. No shared LLM Eval database or package coupling.
+                      </p>
+                      <a
+                        className="primary export-link"
+                        download
+                        href={`/api/validation-pairs/${encodeURIComponent(validationPair.pair_id)}/validation-report`}
+                      >
+                        Export Validation Report JSON
+                      </a>
+                    </section>
+                  )}
                 </>
               ) : (
                 <div className="detail-empty"><span aria-hidden="true">◎</span><h2>Select admitted evidence</h2><p>Bundle details stay inert until you choose a verified record.</p></div>

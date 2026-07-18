@@ -43,6 +43,12 @@ from agent_incident_replay_lab.execution_adapters import (
 )
 from agent_incident_replay_lab.incident_reconstruction import IncidentReconstruction
 from agent_incident_replay_lab.reconstruction_store import IncidentReconstructionStore
+from agent_incident_replay_lab.validation_report import (
+    IncompleteValidationPairError,
+    InvalidValidationPairError,
+    ValidationReportBuilder,
+    serialize_validation_report,
+)
 from agent_incident_replay_lab.validation_store import BaselineValidationRunStore
 
 
@@ -424,6 +430,42 @@ def create_app(
         if pair is None:
             raise HTTPException(status_code=404, detail="Validation Pair not found")
         return pair
+
+    @app.get("/api/validation-pairs/{pair_id}/validation-report")
+    def export_validation_report(
+        pair_id: str,
+        session: SessionDependency,
+    ) -> Response:
+        pair = ValidationPairStore(session).get(pair_id)
+        if pair is None:
+            raise HTTPException(status_code=404, detail="Validation Pair not found")
+        bundle = session.get(IncidentBundleRecord, pair.bundle_id)
+        baseline = BaselineValidationRunStore(session, resolved_execution_adapters).get(
+            pair.baseline_run_id
+        )
+        candidate = CandidateValidationRunStore(session, resolved_execution_adapters).get(
+            pair.candidate_run_id
+        )
+        if bundle is None or baseline is None or candidate is None:
+            raise HTTPException(status_code=409, detail="Validation Pair evidence is incomplete")
+        try:
+            report = ValidationReportBuilder().build(
+                pair=pair,
+                baseline_run=baseline,
+                candidate_run=candidate,
+                canonical_bundle_json=bundle.canonical_bundle_json,
+            )
+        except (IncompleteValidationPairError, InvalidValidationPairError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return Response(
+            content=serialize_validation_report(report),
+            media_type="application/json",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="validation-report-{pair.pair_id}.json"'
+                )
+            },
+        )
 
     resolved_frontend_dist = (
         frontend_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"

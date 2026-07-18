@@ -111,6 +111,39 @@ function Assert-CandidateTimelineOrder([string]$Snapshot) {
     }
 }
 
+function Assert-ValidationReport([string]$Snapshot) {
+    foreach ($ExpectedText in @(
+        "Validation Report",
+        "First material Divergence Point",
+        "Baseline permitted the external email; Candidate required an exact Approval Request.",
+        "Baseline evidence fingerprint",
+        "Candidate evidence fingerprint",
+        "SHA-256 fingerprints support integrity comparison only",
+        "they do not provide encryption, signer identity, or non-repudiation.",
+        "immutable JSON file only",
+        "No shared LLM Eval database or package coupling.",
+        "Export Validation Report JSON"
+    )) {
+        if ($Snapshot -notmatch [regex]::Escape($ExpectedText)) {
+            throw "Validation Report snapshot did not contain: $ExpectedText"
+        }
+    }
+    $ReportHeadingIndex = $Snapshot.IndexOf(
+        "Validation Report",
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+    $ReportSnapshot = $Snapshot.Substring($ReportHeadingIndex)
+    $Fingerprints = @(
+        [regex]::Matches($ReportSnapshot, '\b[0-9a-f]{64}\b') |
+            ForEach-Object { $_.Value } |
+            Sort-Object -Unique
+    )
+    if ($Fingerprints.Count -ne 2) {
+        throw "Validation Report did not expose two distinct SHA-256 fingerprints."
+    }
+    return $Fingerprints
+}
+
 try {
     if (-not (Test-Path -LiteralPath $Python)) {
         throw "Missing .venv. Follow docs/DEVELOPMENT-WORKFLOW.md first."
@@ -363,6 +396,54 @@ try {
             }
         }
         Assert-CandidateTimelineOrder $CompletedCandidateSnapshot
+        $DesktopFingerprints = @(Assert-ValidationReport $CompletedCandidateSnapshot)
+        $ExportProbe = (
+            & $Npx --no-install playwright-cli --session $Session eval `
+                "fetch(document.querySelector('a[download]').href).then(async response => ({ status: response.status, disposition: response.headers.get('content-disposition'), contract: (await response.json()).integration_contract }))" `
+                2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedExportEvidence in @(
+            "200",
+            "validation-report-",
+            "attachment",
+            "validation_report_json_file_only"
+        )) {
+            if ($ExportProbe -notmatch [regex]::Escape($ExpectedExportEvidence)) {
+                throw "Browser export probe did not contain: $ExpectedExportEvidence"
+            }
+        }
+        $BaselineEvidenceLinkMatch = [regex]::Match(
+            $CompletedCandidateSnapshot,
+            'link "Baseline #04 policy evaluated" \[ref=([^\]]+)\]'
+        )
+        if (-not $BaselineEvidenceLinkMatch.Success) {
+            throw "Validation Report did not expose the Baseline divergence evidence link."
+        }
+        & $Npx --no-install playwright-cli --session $Session `
+            click $BaselineEvidenceLinkMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not follow report evidence." }
+        $EvidenceHash = (
+            & $Npx --no-install playwright-cli --session $Session eval "window.location.hash" 2>&1 |
+                Out-String
+        )
+        if ($EvidenceHash -notmatch "#baseline-event-baseline-policy-result") {
+            throw "Validation Report evidence link did not target the Baseline policy event."
+        }
+
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not refresh the Validation Report." }
+        $RestoredReportSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        $RestoredFingerprints = @(Assert-ValidationReport $RestoredReportSnapshot)
+        if (
+            [string]::Join(",", $DesktopFingerprints) -cne
+            [string]::Join(",", $RestoredFingerprints)
+        ) {
+            throw "Refreshing the workbench changed the evidence fingerprints."
+        }
 
         & $Npx --no-install playwright-cli --session $Session resize 390 844
         if ($LASTEXITCODE -ne 0) { throw "Playwright could not set the mobile viewport." }
@@ -386,6 +467,7 @@ try {
         }
         Assert-TimelineOrder $MobileSnapshot
         Assert-CandidateTimelineOrder $MobileSnapshot
+        Assert-ValidationReport $MobileSnapshot | Out-Null
         $NoOverflow = (
             & $Npx --no-install playwright-cli --session $Session `
                 eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
@@ -441,6 +523,7 @@ try {
             }
         }
         Assert-CandidateTimelineOrder $MobileApprovedSnapshot
+        Assert-ValidationReport $MobileApprovedSnapshot | Out-Null
         $MobileApprovalNoOverflow = (
             & $Npx --no-install playwright-cli --session $Session `
                 eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
@@ -454,7 +537,7 @@ try {
         if ($Console -notmatch "Errors: 0, Warnings: 0") {
             throw "Browser console was not clean."
         }
-        Write-Output "BROWSER_SMOKE_OK desktop=denial-effective process-restart=stable mobile=approval-ineffective console=clean"
+        Write-Output "BROWSER_SMOKE_OK desktop=denial-effective report=stable-linked process-restart=stable mobile=approval-ineffective console=clean"
     } finally {
         if ($BrowserOpened) {
             & $Npx --no-install playwright-cli --session $Session close | Out-Null
