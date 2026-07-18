@@ -48,12 +48,6 @@ $UvicornArguments = @(
     "--port", $Port
 )
 
-if (-not $SmokeTest) {
-    Write-Host "Agent Incident Replay Lab: http://127.0.0.1:$Port"
-    & $Python @UvicornArguments
-    exit $LASTEXITCODE
-}
-
 $StdoutPath = Join-Path $env:TEMP "airl-smoke-$([guid]::NewGuid().ToString('N')).out.log"
 $StderrPath = Join-Path $env:TEMP "airl-smoke-$([guid]::NewGuid().ToString('N')).err.log"
 $Server = $null
@@ -81,6 +75,16 @@ try {
         }
     }
     if (-not $Ready) { throw "Local server did not become ready." }
+    $ReadyPage = Invoke-WebRequest -Uri $BaseUrl -UseBasicParsing -TimeoutSec 2
+    if ($ReadyPage.Content -notmatch "Agent Incident Replay Lab") {
+        throw "Local UI did not become ready."
+    }
+
+    if (-not $SmokeTest) {
+        Write-Host "Agent Incident Replay Lab ready: $BaseUrl"
+        Wait-Process -Id $Server.Id
+        exit $Server.ExitCode
+    }
 
     $Admitted = Invoke-RestMethod -Uri "$BaseUrl/api/bundle-admissions/built-in" -Method Post
     $Baseline = Invoke-RestMethod `
@@ -170,7 +174,9 @@ try {
         Stop-Process -Id $Server.Id -Force
         $Server.WaitForExit()
     }
-    Remove-Item -LiteralPath $SmokeDatabasePath -Force -ErrorAction SilentlyContinue
+    if ($null -ne $SmokeDatabasePath) {
+        Remove-Item -LiteralPath $SmokeDatabasePath -Force -ErrorAction SilentlyContinue
+    }
     Remove-Item -LiteralPath $StdoutPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $StderrPath -Force -ErrorAction SilentlyContinue
 }

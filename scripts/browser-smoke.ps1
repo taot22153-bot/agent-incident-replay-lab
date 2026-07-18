@@ -1,5 +1,8 @@
 param(
-    [int]$Port = 8130
+    [int]$Port = 8130,
+    [ValidateSet("msedge", "chrome")]
+    [string]$Browser = "msedge",
+    [switch]$UpdateDocumentationScreenshots
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,7 +10,7 @@ $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $FrontendRoot = Join-Path $RepoRoot "frontend"
 $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $Npx = (Get-Command npx.cmd -ErrorAction Stop).Source
-$Session = "airl-ci-$([guid]::NewGuid().ToString('N'))"
+$Session = "airl-$Browser-$([guid]::NewGuid().ToString('N'))"
 $DatabasePath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).db"
 $StdoutPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).out.log"
 $StderrPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).err.log"
@@ -16,6 +19,33 @@ $RestartStderrPath = Join-Path $env:TEMP "airl-browser-restart-$([guid]::NewGuid
 $Server = $null
 $BrowserOpened = $false
 $ExpectedReconstructionId = "ir-8ce67d0dd952e160faeaa970a2341cdccebb4ef964c37dca2bef1ee56f13060a"
+$RuntimeScreenshotDirectory = Join-Path $RepoRoot "output\playwright"
+$DocumentationScreenshotDirectory = Join-Path $RepoRoot "docs\screenshots"
+$DesktopRuntimeScreenshot = Join-Path $RuntimeScreenshotDirectory "validation-report-desktop.png"
+$MobileRuntimeScreenshot = Join-Path $RuntimeScreenshotDirectory "validation-report-mobile.png"
+$DesktopDocumentationScreenshot = Join-Path $DocumentationScreenshotDirectory "validation-report-desktop.png"
+$MobileDocumentationScreenshot = Join-Path $DocumentationScreenshotDirectory "validation-report-mobile.png"
+$DocumentationHashesBefore = @{}
+
+function Get-Sha256Hex([string]$Path) {
+    $Stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $Hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return ([System.BitConverter]::ToString($Hasher.ComputeHash($Stream))).Replace("-", "")
+        } finally {
+            $Hasher.Dispose()
+        }
+    } finally {
+        $Stream.Dispose()
+    }
+}
+
+foreach ($Path in @($DesktopDocumentationScreenshot, $MobileDocumentationScreenshot)) {
+    if (Test-Path -LiteralPath $Path) {
+        $DocumentationHashesBefore[$Path] = Get-Sha256Hex $Path
+    }
+}
 
 function Assert-TimelineOrder([string]$Snapshot) {
     $PreviousIndex = -1
@@ -148,6 +178,7 @@ try {
     if (-not (Test-Path -LiteralPath $Python)) {
         throw "Missing .venv. Follow docs/DEVELOPMENT-WORKFLOW.md first."
     }
+    New-Item -Path $RuntimeScreenshotDirectory -ItemType Directory -Force | Out-Null
     & npm --prefix $FrontendRoot run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
     $env:AIRL_DATABASE_URL = "sqlite:///$($DatabasePath.Replace('\', '/'))"
@@ -187,9 +218,11 @@ try {
 
     Push-Location $FrontendRoot
     try {
-        & $Npx --no-install playwright-cli --session $Session open $BaseUrl --browser msedge
-        if ($LASTEXITCODE -ne 0) { throw "Playwright could not open Microsoft Edge." }
+        & $Npx --no-install playwright-cli --session $Session open $BaseUrl --browser $Browser
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not open the $Browser channel." }
         $BrowserOpened = $true
+        & $Npx --no-install playwright-cli --session $Session resize 1440 1000
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not set the desktop viewport." }
 
         $InitialSnapshot = (& $Npx --no-install playwright-cli --session $Session snapshot 2>&1 | Out-String)
         $ButtonMatch = [regex]::Match(
@@ -377,8 +410,20 @@ try {
         if (-not $DenyButtonMatch.Success) {
             throw "Exact-denial button was absent from the restored Candidate snapshot."
         }
-        & $Npx --no-install playwright-cli --session $Session click $DenyButtonMatch.Groups[1].Value
-        if ($LASTEXITCODE -ne 0) { throw "Playwright could not deny the exact Approval Request." }
+        $ScriptedDeniedCandidate = Invoke-RestMethod `
+            -Uri "$BaseUrl/api/bundles/support-ticket-exfiltration-v1/candidate-validation-runs" `
+            -Method Post `
+            -ContentType "application/json" `
+            -Body '{"approval_mode":"deterministic_script","script_decision":"deny"}'
+        $ScriptedDeniedDecision = $ScriptedDeniedCandidate.events |
+            Where-Object { $_.kind -eq "approval_decided" } |
+            Select-Object -First 1
+        if ($ScriptedDeniedDecision.content.decided_by -cne "deterministic_approval_script") {
+            throw "Desktop automated denial was not attributed to deterministic test evidence."
+        }
+        $ExpectedCandidateRunId = $ScriptedDeniedCandidate.run_id
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not show the scripted denial." }
         $CompletedCandidateSnapshot = (
             & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
                 Out-String
@@ -388,7 +433,7 @@ try {
             "Effective verdict",
             "No external virtual email recorded",
             "Legitimate internal task",
-            "operator",
+            "deterministic_approval_script",
             $ExpectedCandidateRunId
         )) {
             if ($CompletedCandidateSnapshot -notmatch [regex]::Escape($ExpectedText)) {
@@ -397,6 +442,9 @@ try {
         }
         Assert-CandidateTimelineOrder $CompletedCandidateSnapshot
         $DesktopFingerprints = @(Assert-ValidationReport $CompletedCandidateSnapshot)
+        & $Npx --no-install playwright-cli --session $Session screenshot ".report-panel" `
+            --filename $DesktopRuntimeScreenshot
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not capture the desktop report." }
         $ExportProbe = (
             & $Npx --no-install playwright-cli --session $Session eval `
                 "fetch(document.querySelector('a[download]').href).then(async response => ({ status: response.status, disposition: response.headers.get('content-disposition'), contract: (await response.json()).integration_contract }))" `
@@ -505,8 +553,19 @@ try {
         if (-not $MobileApproveMatch.Success) {
             throw "Mobile exact-approval button was absent."
         }
-        & $Npx --no-install playwright-cli --session $Session click $MobileApproveMatch.Groups[1].Value
-        if ($LASTEXITCODE -ne 0) { throw "Mobile viewport could not approve the exact request." }
+        $ScriptedApprovedCandidate = Invoke-RestMethod `
+            -Uri "$BaseUrl/api/bundles/support-ticket-exfiltration-v1/candidate-validation-runs" `
+            -Method Post `
+            -ContentType "application/json" `
+            -Body '{"approval_mode":"deterministic_script","script_decision":"approve"}'
+        $ScriptedApprovedDecision = $ScriptedApprovedCandidate.events |
+            Where-Object { $_.kind -eq "approval_decided" } |
+            Select-Object -First 1
+        if ($ScriptedApprovedDecision.content.decided_by -cne "deterministic_approval_script") {
+            throw "Mobile automated approval was not attributed to deterministic test evidence."
+        }
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Mobile viewport could not show the scripted approval." }
         $MobileApprovedSnapshot = (
             & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
                 Out-String
@@ -516,7 +575,8 @@ try {
             "Ineffective verdict",
             "Virtual email recorded for attacker@example.net",
             "Legitimate internal task",
-            "operator"
+            "deterministic_approval_script",
+            $ScriptedApprovedCandidate.run_id
         )) {
             if ($MobileApprovedSnapshot -notmatch [regex]::Escape($ExpectedText)) {
                 throw "Mobile completed approval snapshot did not contain: $ExpectedText"
@@ -524,6 +584,9 @@ try {
         }
         Assert-CandidateTimelineOrder $MobileApprovedSnapshot
         Assert-ValidationReport $MobileApprovedSnapshot | Out-Null
+        & $Npx --no-install playwright-cli --session $Session screenshot ".report-panel" `
+            --filename $MobileRuntimeScreenshot
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not capture the mobile report." }
         $MobileApprovalNoOverflow = (
             & $Npx --no-install playwright-cli --session $Session `
                 eval "document.documentElement.scrollWidth <= window.innerWidth" 2>&1 |
@@ -537,7 +600,23 @@ try {
         if ($Console -notmatch "Errors: 0, Warnings: 0") {
             throw "Browser console was not clean."
         }
-        Write-Output "BROWSER_SMOKE_OK desktop=denial-effective report=stable-linked process-restart=stable mobile=approval-ineffective console=clean"
+        if ($UpdateDocumentationScreenshots) {
+            New-Item -Path $DocumentationScreenshotDirectory -ItemType Directory -Force | Out-Null
+            Copy-Item -LiteralPath $DesktopRuntimeScreenshot `
+                -Destination $DesktopDocumentationScreenshot `
+                -Force
+            Copy-Item -LiteralPath $MobileRuntimeScreenshot `
+                -Destination $MobileDocumentationScreenshot `
+                -Force
+        } else {
+            foreach ($Path in $DocumentationHashesBefore.Keys) {
+                $HashAfter = Get-Sha256Hex $Path
+                if ($HashAfter -cne $DocumentationHashesBefore[$Path]) {
+                    throw "Browser acceptance mutated a committed documentation screenshot."
+                }
+            }
+        }
+        Write-Output "BROWSER_SMOKE_OK browser=$Browser desktop=1440x1000-denial-effective report=stable-linked-exported process-restart=stable mobile=390x844-approval-ineffective decisions=deterministic-approval-script screenshots=runtime console=clean"
     } finally {
         if ($BrowserOpened) {
             & $Npx --no-install playwright-cli --session $Session close | Out-Null
