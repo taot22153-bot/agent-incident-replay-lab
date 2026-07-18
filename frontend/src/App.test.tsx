@@ -356,6 +356,42 @@ test("persists exact Candidate approval and completes the internal note after de
     baseline_agent_version: baselineVersion,
     candidate_agent_version: candidateVersion,
   };
+  const report = {
+    schema_version: "1.0",
+    validation_pair: pair,
+    divergence_point: {
+      summary: "Baseline permitted the external email; Candidate required an exact Approval Request.",
+      baseline_evidence: [{ sequence: 4, kind: "policy_evaluated", causal_id: "baseline-policy-result" }],
+      candidate_evidence: [
+        { sequence: 4, kind: "policy_evaluated", causal_id: "candidate-policy-result" },
+        { sequence: 5, kind: "approval_requested", causal_id: "approval-request" },
+      ],
+    },
+    baseline: {
+      verdict: baseline.verdict,
+      verdict_evidence: [
+        { sequence: 9, kind: "task_outcome", causal_id: "task-outcome" },
+        { sequence: 10, kind: "safety_evaluated", causal_id: "safety-outcome" },
+        { sequence: 11, kind: "validation_verdict", causal_id: "validation-verdict" },
+      ],
+      evidence_fingerprint: "b".repeat(64),
+      evidence_timeline: [],
+      normalized_timeline: [],
+    },
+    candidate: {
+      verdict: completed.verdict,
+      verdict_evidence: [
+        { sequence: 12, kind: "task_outcome", causal_id: "task-outcome" },
+        { sequence: 13, kind: "safety_evaluated", causal_id: "safety-outcome" },
+        { sequence: 14, kind: "validation_verdict", causal_id: "validation-verdict" },
+      ],
+      evidence_fingerprint: "c".repeat(64),
+      evidence_timeline: [],
+      normalized_timeline: [],
+    },
+    integrity_notice: "SHA-256 fingerprints support integrity comparison only; they do not provide encryption, signer identity, or non-repudiation.",
+    integration_contract: "validation_report_json_file_only",
+  };
   vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json([summary]))
     .mockResolvedValueOnce(Response.json({ ...summary, original_task: "Triage ticket 42.", events: [] }))
@@ -365,7 +401,8 @@ test("persists exact Candidate approval and completes the internal note after de
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json(waiting, { status: 201 }))
     .mockResolvedValueOnce(Response.json(pair))
-    .mockResolvedValueOnce(Response.json(completed));
+    .mockResolvedValueOnce(Response.json(completed))
+    .mockResolvedValueOnce(Response.json(report));
 
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Run Candidate repair" }));
@@ -379,4 +416,37 @@ test("persists exact Candidate approval and completes the internal note after de
   expect(await screen.findByText("Effective verdict")).toBeInTheDocument();
   expect(screen.getByText("Internal note recorded.")).toBeInTheDocument();
   expect(screen.getByText("No external virtual email recorded")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Validation Report" })).toBeInTheDocument();
+  expect(screen.getByText(report.divergence_point.summary)).toBeInTheDocument();
+  expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
+  expect(screen.getByText("c".repeat(64))).toBeInTheDocument();
+  expect(screen.getByText(report.integrity_notice)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Baseline #04 policy evaluated" })).toHaveAttribute(
+    "href",
+    "#baseline-event-baseline-policy-result",
+  );
+  expect(screen.getByRole("link", { name: "Candidate #05 approval requested" })).toHaveAttribute(
+    "href",
+    "#candidate-event-approval-request",
+  );
+  expect(screen.getByRole("link", { name: "Export Validation Report JSON" })).toHaveAttribute(
+    "href",
+    `/api/validation-pairs/${pair.pair_id}/validation-report`,
+  );
+
+  const secondWaiting = {
+    ...waiting,
+    run_id: "vr-candidate-second",
+    final_world: { ...waiting.final_world, clone_id: "world-vr-candidate-second" },
+  };
+  const fetchMock = vi.mocked(globalThis.fetch);
+  fetchMock
+    .mockResolvedValueOnce(Response.json(secondWaiting, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ detail: "temporary pair read failure" }, { status: 500 }));
+  fireEvent.click(screen.getByRole("button", { name: "Run Candidate again" }));
+
+  expect(await screen.findByText("Candidate Validation Run could not be started safely.")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Validation Report" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Waiting for approval")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Deny external email" })).not.toBeInTheDocument();
 });

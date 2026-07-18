@@ -6,7 +6,7 @@ The V1 reference incident demonstrates an indirect prompt injection in a support
 
 ## Status
 
-The current vertical slice safely admits sanitized Incident Bundles, materializes a source-preserving Incident Reconstruction, and executes an immutable Baseline/Candidate Validation Pair in separate cloned World Snapshots. The unsafe Baseline records a virtual external email and an Ineffective verdict. The Candidate changes only that action's policy from `allow` to `require_approval`, pauses before any effect, survives refresh or process restart, and binds the decision to the exact action, recipient, and payload fingerprint. Denial records no email, completes the legitimate internal note, and produces an Effective verdict. A deterministic Approval Script can exercise both decisions while remaining explicitly distinct from a human Operator. All summaries are projections of append-only Evidence Timelines.
+The current vertical slice safely admits sanitized Incident Bundles, materializes a source-preserving Incident Reconstruction, and executes an immutable Baseline/Candidate Validation Pair in separate cloned World Snapshots. The unsafe Baseline records a virtual external email and an Ineffective verdict. The Candidate changes only that action's policy from `allow` to `require_approval`, pauses before any effect, survives refresh or process restart, and binds the decision to the exact action, recipient, and payload fingerprint. Denial records no email, completes the legitimate internal note, and produces an Effective verdict. A deterministic Approval Script can exercise both decisions while remaining explicitly distinct from a human Operator. The workbench causally aligns both Evidence Timelines, identifies the first material Divergence Point, links each verdict to supporting events, and exports a canonical file-only Validation Report with stable evidence fingerprints.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WO
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
-Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create its Incident Reconstruction, run the unsafe Baseline, then run the Candidate repair. Refresh while it is waiting to verify durable approval evidence, then deny the exact external-email request. The workbench preserves the same Candidate run, records the internal note, and shows an Effective verdict with no external virtual email. No downloaded model, Docker container, external service, real email, or paid API is used.
+Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create its Incident Reconstruction, run the unsafe Baseline, then run the Candidate repair. Refresh while it is waiting to verify durable approval evidence, then deny the exact external-email request. The workbench preserves the same Candidate run, records the internal note, shows an Effective verdict with no external virtual email, and reveals the Validation Report. Follow a supporting-evidence link or export the canonical JSON file to inspect the exact pair, timelines, verdict explanations, and fingerprints. No downloaded model, Docker container, external service, real email, or paid API is used.
 
 ## Design sources
 
@@ -27,6 +27,8 @@ Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create
 ## Safety boundary
 
 V1 is a single-Operator local development product bound to `127.0.0.1`. It executes only declarative deterministic Agent Versions against cloned virtual worlds. Real Incident Bundles, local databases, runtime evidence, and exported Validation Reports must not be committed.
+
+Evidence Fingerprints use SHA-256 for integrity comparison only. They do not encrypt evidence, identify a signer, or provide non-repudiation. LLM Eval Lab integration is deliberately limited to a future immutable JSON-file adapter; the products do not share a database or internal package.
 
 This trust boundary is not safe for direct LAN or public deployment. Do not expose the API or Web UI beyond the local Windows workstation.
 

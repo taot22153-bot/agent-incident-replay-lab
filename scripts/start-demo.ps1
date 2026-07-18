@@ -97,6 +97,13 @@ try {
         -Body $CandidateCommand
     $ValidationPair = Invoke-RestMethod `
         -Uri "$BaseUrl/api/bundles/$($Admitted.bundle_id)/validation-pairs/latest"
+    $ReportResponse = Invoke-WebRequest `
+        -Uri "$BaseUrl/api/validation-pairs/$($ValidationPair.pair_id)/validation-report" `
+        -UseBasicParsing
+    $RepeatedReportResponse = Invoke-WebRequest `
+        -Uri "$BaseUrl/api/validation-pairs/$($ValidationPair.pair_id)/validation-report" `
+        -UseBasicParsing
+    $ValidationReport = $ReportResponse.Content | ConvertFrom-Json
     $Bundles = @(Invoke-RestMethod -Uri "$BaseUrl/api/bundles")
     $Page = Invoke-WebRequest -Uri $BaseUrl -UseBasicParsing
 
@@ -135,10 +142,29 @@ try {
     ) {
         throw "Validation Pair did not bind the Baseline and Candidate runs."
     }
+    if (
+        $ValidationReport.divergence_point.summary -ne
+        "Baseline permitted the external email; Candidate required an exact Approval Request."
+    ) {
+        throw "Validation Report did not identify the first material policy divergence."
+    }
+    if (
+        $ValidationReport.baseline.evidence_fingerprint -notmatch "^[0-9a-f]{64}$" -or
+        $ValidationReport.candidate.evidence_fingerprint -notmatch "^[0-9a-f]{64}$"
+    ) {
+        throw "Validation Report did not contain canonical SHA-256 fingerprints."
+    }
+    if (
+        $ValidationReport.integration_contract -ne "validation_report_json_file_only" -or
+        $ReportResponse.Headers["Content-Disposition"] -notmatch "validation-report-.*\.json" -or
+        $ReportResponse.Content -cne $RepeatedReportResponse.Content
+    ) {
+        throw "Validation Report file contract was not stable."
+    }
     if ($Page.Content -notmatch "Agent Incident Replay Lab") {
         throw "Built frontend was not served."
     }
-    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) baseline=ineffective candidate=effective script=attributed"
+    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) baseline=ineffective candidate=effective report=stable script=attributed"
 } finally {
     if ($null -ne $Server -and -not $Server.HasExited) {
         Stop-Process -Id $Server.Id -Force
