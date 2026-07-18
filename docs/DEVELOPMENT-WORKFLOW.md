@@ -10,7 +10,13 @@ The product is local-only and requires no Docker, cloud API, model download, or 
 
 ## One-time setup
 
-From the repository root:
+From the repository root, the supported setup wrapper is:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+Its equivalent manual commands are:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -29,9 +35,12 @@ npm --prefix frontend test -- --reporter=dot
 npm --prefix frontend run build
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1 -SmokeTest
 npm --prefix frontend run test:browser
+npm --prefix frontend run test:browser:ci
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-reset-safety.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-reproducibility.ps1
 ```
 
-The browser smoke uses Playwright CLI with the installed Microsoft Edge channel. It snapshots the page before using element refs, admits the sample, creates and refreshes the Incident Reconstruction, executes and restores the unsafe Baseline, then starts a Candidate, terminates and restarts the local service process, restores its waiting Approval Request, and denies the exact protected action on desktop. It verifies the Validation Report, follows its Divergence Point link to the Baseline policy event, reloads the page, and confirms that both evidence fingerprints remain unchanged. It runs a second Candidate and approves the exact request at the mobile viewport. The gate verifies Effective and Ineffective paths, causal evidence order, report visibility, horizontal overflow, and a clean console. It does not download a browser.
+The browser smoke uses Playwright CLI with an installed browser channel: local acceptance defaults to Microsoft Edge and CI explicitly selects Chrome. It runs the complete journey at 1440×1000 and 390×844, snapshots the page before using element refs, restarts the API while approval is waiting, probes actual report export, follows a Divergence Point link, verifies stable fingerprints and verdicts, captures ignored runtime screenshots, checks horizontal overflow, and requires a clean console. It does not download a browser. Committed documentation screenshots are protected from mutation unless `scripts\browser-smoke.ps1 -UpdateDocumentationScreenshots` is explicitly selected.
 
 ## Run the local workbench
 
@@ -40,6 +49,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
 Open `http://127.0.0.1:8000`. The server binds only to loopback. Its SQLite runtime database is stored under `%LOCALAPPDATA%\AgentIncidentReplayLab`, not in the repository.
+
+Use `scripts\reset-demo.ps1` for the normal scoped reset. The separately confirmed full deletion and the complete interview flow are documented in [`DEMO.md`](DEMO.md).
 
 ## Delivery
 

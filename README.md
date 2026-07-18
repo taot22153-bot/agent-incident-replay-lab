@@ -10,9 +10,11 @@ The current vertical slice safely admits sanitized Incident Bundles, materialize
 
 ## Run locally
 
-After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WORKFLOW.md):
+Use the verified [Windows five-minute interview demo](docs/DEMO.md), or run the short path below:
 
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\reset-demo.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
@@ -29,6 +31,8 @@ Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create
 V1 is a single-Operator local development product bound to `127.0.0.1`. It executes only declarative deterministic Agent Versions against cloned virtual worlds. Real Incident Bundles, local databases, runtime evidence, and exported Validation Reports must not be committed.
 
 Evidence Fingerprints use SHA-256 for integrity comparison only. They do not encrypt evidence, identify a signer, or provide non-repudiation. LLM Eval Lab integration is deliberately limited to a future immutable JSON-file adapter; the products do not share a database or internal package.
+
+The default demo reset is intentionally scoped: imported Incident Bundles and user-created Agent Versions survive. Full local-data deletion is a separate, path-guarded command documented in the demo guide.
 
 This trust boundary is not safe for direct LAN or public deployment. Do not expose the API or Web UI beyond the local Windows workstation.
 
