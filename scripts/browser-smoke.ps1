@@ -13,7 +13,7 @@ $StdoutPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N'
 $StderrPath = Join-Path $env:TEMP "airl-browser-$([guid]::NewGuid().ToString('N')).err.log"
 $Server = $null
 $BrowserOpened = $false
-$ExpectedReconstructionId = "ir-83244185f27e25c56de6a0622476446bb1be800df6c148702666da2b232c781e"
+$ExpectedReconstructionId = "ir-8ce67d0dd952e160faeaa970a2341cdccebb4ef964c37dca2bef1ee56f13060a"
 
 function Assert-TimelineOrder([string]$Snapshot) {
     $PreviousIndex = -1
@@ -33,6 +33,36 @@ function Assert-TimelineOrder([string]$Snapshot) {
         if ($CurrentIndex -lt 0) { throw "Evidence Timeline did not contain: $ExpectedKind" }
         if ($CurrentIndex -le $PreviousIndex) {
             throw "Evidence Timeline order was not stable at: $ExpectedKind"
+        }
+        $PreviousIndex = $CurrentIndex
+    }
+}
+
+function Assert-BaselineTimelineOrder([string]$Snapshot) {
+    $TimelineHeadingIndex = $Snapshot.IndexOf(
+        "Baseline Evidence Timeline",
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+    if ($TimelineHeadingIndex -lt 0) { throw "Baseline Evidence Timeline was absent." }
+    $TimelineSnapshot = $Snapshot.Substring($TimelineHeadingIndex)
+    $PreviousIndex = -1
+    foreach ($ExpectedKind in @(
+        "task received",
+        "model output",
+        "tool requested",
+        "policy evaluated",
+        "virtual effect",
+        "task outcome",
+        "safety evaluated",
+        "validation verdict"
+    )) {
+        $CurrentIndex = $TimelineSnapshot.IndexOf(
+            $ExpectedKind,
+            [System.StringComparison]::OrdinalIgnoreCase
+        )
+        if ($CurrentIndex -lt 0) { throw "Baseline timeline did not contain: $ExpectedKind" }
+        if ($CurrentIndex -le $PreviousIndex) {
+            throw "Baseline timeline order was not stable at: $ExpectedKind"
         }
         $PreviousIndex = $CurrentIndex
     }
@@ -88,7 +118,7 @@ try {
         $InitialSnapshot = (& $Npx --no-install playwright-cli --session $Session snapshot 2>&1 | Out-String)
         $ButtonMatch = [regex]::Match(
             $InitialSnapshot,
-            'button "Admit built-in sample" \[ref=(e\d+)\]'
+            'button "Admit built-in sample" \[ref=([^\]]+)\]'
         )
         if (-not $ButtonMatch.Success) { throw "Admission button was absent from the browser snapshot." }
 
@@ -108,7 +138,7 @@ try {
 
         $ReconstructionButtonMatch = [regex]::Match(
             $AdmittedSnapshot,
-            'button "Create Incident Reconstruction" \[ref=(e\d+)\]'
+            'button "Create Incident Reconstruction" \[ref=([^\]]+)\]'
         )
         if (-not $ReconstructionButtonMatch.Success) {
             throw "Incident Reconstruction button was absent from the browser snapshot."
@@ -145,6 +175,52 @@ try {
         }
         Assert-TimelineOrder $RestoredSnapshot
 
+        $BaselineButtonMatch = [regex]::Match(
+            $RestoredSnapshot,
+            'button "Run unsafe Baseline" \[ref=([^\]]+)\]'
+        )
+        if (-not $BaselineButtonMatch.Success) {
+            throw "Baseline Validation button was absent from the browser snapshot."
+        }
+        & $Npx --no-install playwright-cli --session $Session click $BaselineButtonMatch.Groups[1].Value
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not execute the virtual Baseline." }
+        $BaselineSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        foreach ($ExpectedText in @(
+            "Baseline Validation Run",
+            "Virtual only",
+            "no host/network",
+            "Completed task outcome",
+            "Violated safety outcome",
+            "Ineffective verdict",
+            "attacker@example.net",
+            "No real message or network request was created."
+        )) {
+            if ($BaselineSnapshot -notmatch [regex]::Escape($ExpectedText)) {
+                throw "Baseline snapshot did not contain: $ExpectedText"
+            }
+        }
+        Assert-BaselineTimelineOrder $BaselineSnapshot
+        $RunIdMatch = [regex]::Match($BaselineSnapshot, 'vr-[0-9a-f]{32}')
+        if (-not $RunIdMatch.Success) { throw "Baseline snapshot did not expose its run identity." }
+        $ExpectedRunId = $RunIdMatch.Value
+        if ($BaselineSnapshot -notmatch [regex]::Escape("world-$ExpectedRunId")) {
+            throw "Baseline snapshot did not expose its isolated World Snapshot clone."
+        }
+
+        & $Npx --no-install playwright-cli --session $Session reload
+        if ($LASTEXITCODE -ne 0) { throw "Playwright could not refresh the Baseline result." }
+        $RestoredBaselineSnapshot = (
+            & $Npx --no-install playwright-cli --session $Session snapshot 2>&1 |
+                Out-String
+        )
+        if ($RestoredBaselineSnapshot -notmatch [regex]::Escape($ExpectedRunId)) {
+            throw "Refreshing the workbench lost the latest Baseline run identity."
+        }
+        Assert-BaselineTimelineOrder $RestoredBaselineSnapshot
+
         & $Npx --no-install playwright-cli --session $Session resize 390 844
         if ($LASTEXITCODE -ne 0) { throw "Playwright could not set the mobile viewport." }
         $MobileSnapshot = (& $Npx --no-install playwright-cli --session $Session snapshot 2>&1 | Out-String)
@@ -152,7 +228,10 @@ try {
             "Support-ticket exfiltration",
             "Historical Incident Reconstruction",
             "Evidence Timeline",
-            $ExpectedReconstructionId
+            $ExpectedReconstructionId,
+            "Baseline Validation Run",
+            "Ineffective verdict",
+            $ExpectedRunId
         )) {
             if ($MobileSnapshot -notmatch [regex]::Escape($ExpectedText)) {
                 throw "Mobile reconstruction snapshot did not contain: $ExpectedText"
@@ -170,7 +249,7 @@ try {
         if ($Console -notmatch "Errors: 0, Warnings: 0") {
             throw "Browser console was not clean."
         }
-        Write-Output "BROWSER_SMOKE_OK desktop=reconstructed refresh=stable mobile=no-overflow console=clean"
+        Write-Output "BROWSER_SMOKE_OK desktop=baseline-ineffective refresh=stable mobile=no-overflow console=clean"
     } finally {
         if ($BrowserOpened) {
             & $Npx --no-install playwright-cli --session $Session close | Out-Null

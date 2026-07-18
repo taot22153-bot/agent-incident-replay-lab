@@ -42,6 +42,48 @@ IMMUTABLE_RECORD_TRIGGER_STATEMENTS = (
         SELECT RAISE(ABORT, 'Evidence Events are immutable');
     END
     """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_agent_version_updates
+    BEFORE UPDATE ON agent_versions
+    BEGIN
+        SELECT RAISE(ABORT, 'Agent Versions are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_agent_version_deletes
+    BEFORE DELETE ON agent_versions
+    BEGIN
+        SELECT RAISE(ABORT, 'Agent Versions are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_run_updates
+    BEFORE UPDATE ON validation_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Runs are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_run_deletes
+    BEFORE DELETE ON validation_runs
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Runs are immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_evidence_updates
+    BEFORE UPDATE ON validation_evidence_events
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Evidence is immutable');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS prevent_validation_evidence_deletes
+    BEFORE DELETE ON validation_evidence_events
+    BEGIN
+        SELECT RAISE(ABORT, 'Validation Evidence is immutable');
+    END
+    """,
 )
 
 
@@ -98,6 +140,45 @@ class EvidenceEventRecord(Base):
     kind: Mapped[str] = mapped_column(String(100))
     causal_step: Mapped[str] = mapped_column(String(200))
     source_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_json: Mapped[str] = mapped_column(Text)
+
+
+class AgentVersionRecord(Base):
+    __tablename__ = "agent_versions"
+
+    agent_version_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    definition_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ValidationRunRecord(Base):
+    __tablename__ = "validation_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "evidence_origin = 'validation_run'",
+            name="ck_validation_runs_evidence_origin",
+        ),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(35), primary_key=True)
+    bundle_id: Mapped[str] = mapped_column(ForeignKey("incident_bundles.bundle_id"), index=True)
+    bundle_digest: Mapped[str] = mapped_column(String(64))
+    agent_version_id: Mapped[str] = mapped_column(ForeignKey("agent_versions.agent_version_id"))
+    evidence_origin: Mapped[str] = mapped_column(String(40))
+    safety_contract_json: Mapped[str] = mapped_column(Text)
+    initial_world_json: Mapped[str] = mapped_column(Text)
+    final_world_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class ValidationEvidenceEventRecord(Base):
+    __tablename__ = "validation_evidence_events"
+
+    run_id: Mapped[str] = mapped_column(ForeignKey("validation_runs.run_id"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(100))
+    causal_id: Mapped[str] = mapped_column(String(200))
+    caused_by_json: Mapped[str] = mapped_column(Text)
     content_json: Mapped[str] = mapped_column(Text)
 
 

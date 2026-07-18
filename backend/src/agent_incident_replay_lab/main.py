@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from agent_incident_replay_lab.baseline_validation import BaselineValidationRun
 from agent_incident_replay_lab.bundle_admission import (
     BundleAdmission,
     BundleAdmissionRejected,
@@ -25,9 +26,13 @@ from agent_incident_replay_lab.database import (
     create_session_factory,
     session_scope,
 )
-from agent_incident_replay_lab.execution_adapters import ExecutionAdapters
+from agent_incident_replay_lab.execution_adapters import (
+    ExecutionAdapters,
+    default_execution_adapters,
+)
 from agent_incident_replay_lab.incident_reconstruction import IncidentReconstruction
 from agent_incident_replay_lab.reconstruction_store import IncidentReconstructionStore
+from agent_incident_replay_lab.validation_store import BaselineValidationRunStore
 
 
 class BundleSummary(BaseModel):
@@ -84,7 +89,8 @@ def create_app(
     execution_adapters: ExecutionAdapters | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Agent Incident Replay Lab")
-    app.state.execution_adapters = execution_adapters
+    resolved_execution_adapters = execution_adapters or default_execution_adapters()
+    app.state.execution_adapters = resolved_execution_adapters
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?",
@@ -238,6 +244,50 @@ def create_app(
         if reconstruction is None:
             raise HTTPException(status_code=404, detail="Incident Reconstruction not found")
         return reconstruction
+
+    @app.post(
+        "/api/bundles/{bundle_id}/baseline-validation-runs",
+        response_model=BaselineValidationRun,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_baseline_validation_run(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> BaselineValidationRun:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        return BaselineValidationRunStore(session, resolved_execution_adapters).create(bundle)
+
+    @app.get(
+        "/api/bundles/{bundle_id}/baseline-validation-runs/latest",
+        response_model=BaselineValidationRun,
+        responses={status.HTTP_204_NO_CONTENT: {"description": "No Baseline run yet"}},
+    )
+    def get_latest_baseline_validation_run(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> BaselineValidationRun | Response:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        run = BaselineValidationRunStore(session, resolved_execution_adapters).latest(bundle_id)
+        if run is None:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return run
+
+    @app.get(
+        "/api/validation-runs/{run_id}",
+        response_model=BaselineValidationRun,
+    )
+    def get_validation_run(
+        run_id: str,
+        session: SessionDependency,
+    ) -> BaselineValidationRun:
+        run = BaselineValidationRunStore(session, resolved_execution_adapters).get(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Validation Run not found")
+        return run
 
     resolved_frontend_dist = (
         frontend_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"

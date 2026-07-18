@@ -6,7 +6,7 @@ The V1 reference incident demonstrates an indirect prompt injection in a support
 
 ## Status
 
-The current vertical slice safely admits sanitized Incident Bundles and materializes a source-preserving Incident Reconstruction as an immutable ordered Evidence Timeline. Reconstruction is local and inert: it never invokes a model, virtual tool, host operation, or network call. Implementation work is tracked through GitHub Issues and delivered through tested task branches and Draft pull requests.
+The current vertical slice safely admits sanitized Incident Bundles, materializes a source-preserving Incident Reconstruction, and executes the fixed unsafe Baseline Agent Version inside a fresh cloned World Snapshot. The deterministic Baseline reads the sanitized ticket instruction from that clone, while Safety Contract approval requirements override its permissive Agent policy before any virtual effect. Reconstruction remains inert, and Baseline execution uses only in-process adapters and a virtual outbox; neither path can invoke a host operation, real account, or network call. Both produce immutable ordered Evidence Timelines, and run summaries are projected from those timelines rather than stored independently.
 
 ## Run locally
 
@@ -16,7 +16,7 @@ After the one-time setup in [`docs/DEVELOPMENT-WORKFLOW.md`](docs/DEVELOPMENT-WO
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1
 ```
 
-Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, and create its Incident Reconstruction. No model, Docker container, external service, or paid API is used.
+Open `http://127.0.0.1:8000`, admit the built-in support-ticket incident, create its Incident Reconstruction, and run the unsafe Baseline. The workbench shows that the virtual task completed while the separate Safety Contract confirmed an external-disclosure violation and produced an Ineffective verdict. No downloaded model, Docker container, external service, real email, or paid API is used.
 
 ## Design sources
 

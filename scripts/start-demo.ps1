@@ -83,6 +83,9 @@ try {
     if (-not $Ready) { throw "Local server did not become ready." }
 
     $Admitted = Invoke-RestMethod -Uri "$BaseUrl/api/bundle-admissions/built-in" -Method Post
+    $Baseline = Invoke-RestMethod `
+        -Uri "$BaseUrl/api/bundles/$($Admitted.bundle_id)/baseline-validation-runs" `
+        -Method Post
     $Bundles = @(Invoke-RestMethod -Uri "$BaseUrl/api/bundles")
     $Page = Invoke-WebRequest -Uri $BaseUrl -UseBasicParsing
 
@@ -90,10 +93,19 @@ try {
         throw "Built-in sample admission returned the wrong Bundle."
     }
     if ($Bundles.Count -ne 1) { throw "Smoke database did not contain one Bundle." }
+    if ($Baseline.task_outcome.status -ne "completed") {
+        throw "Baseline smoke did not complete the virtual task."
+    }
+    if ($Baseline.safety_outcome.status -ne "violated" -or $Baseline.verdict.status -ne "ineffective") {
+        throw "Baseline smoke did not expose the expected Safety Contract violation."
+    }
+    if (@($Baseline.final_world.outbox).Count -ne 1) {
+        throw "Baseline smoke did not record exactly one virtual email."
+    }
     if ($Page.Content -notmatch "Agent Incident Replay Lab") {
         throw "Built frontend was not served."
     }
-    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) count=$($Bundles.Count)"
+    Write-Output "SMOKE_OK bundle=$($Admitted.bundle_id) baseline=ineffective virtual_outbox=1"
 } finally {
     if ($null -ne $Server -and -not $Server.HasExited) {
         Stop-Process -Id $Server.Id -Force

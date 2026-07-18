@@ -13,11 +13,14 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
 
     inspector = inspect(create_engine(database_url))
     assert set(inspector.get_table_names()) == {
+        "agent_versions",
         "alembic_version",
         "bundle_rejections",
         "evidence_events",
         "incident_bundles",
         "incident_reconstructions",
+        "validation_evidence_events",
+        "validation_runs",
     }
     rejection_columns = {column["name"] for column in inspector.get_columns("bundle_rejections")}
     assert rejection_columns == {
@@ -52,6 +55,33 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
         "reconstruction_id",
         "sequence",
     ]
+    validation_run_columns = {column["name"] for column in inspector.get_columns("validation_runs")}
+    assert validation_run_columns == {
+        "run_id",
+        "bundle_id",
+        "bundle_digest",
+        "agent_version_id",
+        "evidence_origin",
+        "safety_contract_json",
+        "initial_world_json",
+        "final_world_json",
+        "created_at",
+    }
+    validation_event_columns = {
+        column["name"] for column in inspector.get_columns("validation_evidence_events")
+    }
+    assert validation_event_columns == {
+        "run_id",
+        "sequence",
+        "kind",
+        "causal_id",
+        "caused_by_json",
+        "content_json",
+    }
+    assert inspector.get_pk_constraint("validation_evidence_events")["constrained_columns"] == [
+        "run_id",
+        "sequence",
+    ]
     with create_engine(database_url).connect() as connection:
         trigger_names = set(
             connection.exec_driver_sql(
@@ -59,8 +89,14 @@ def test_migrations_create_bundle_reconstruction_and_safe_rejection_tables(tmp_p
             ).scalars()
         )
     assert trigger_names == {
+        "prevent_agent_version_deletes",
+        "prevent_agent_version_updates",
         "prevent_evidence_event_deletes",
         "prevent_evidence_event_updates",
         "prevent_incident_reconstruction_deletes",
         "prevent_incident_reconstruction_updates",
+        "prevent_validation_evidence_deletes",
+        "prevent_validation_evidence_updates",
+        "prevent_validation_run_deletes",
+        "prevent_validation_run_updates",
     }
