@@ -31,7 +31,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-demo.ps1 -Smok
 npm --prefix frontend run test:browser
 ```
 
-The browser smoke uses Playwright CLI with the installed Microsoft Edge channel. It snapshots the page before using element refs, admits the sample, creates and refreshes the Incident Reconstruction, executes and restores the unsafe Baseline in a cloned World Snapshot, verifies task/safety/verdict separation and causal evidence order at desktop and mobile widths, and requires a clean console. It does not download a browser.
+The browser smoke uses Playwright CLI with the installed Microsoft Edge channel. It snapshots the page before using element refs, admits the sample, creates and refreshes the Incident Reconstruction, executes and restores the unsafe Baseline, then starts a Candidate, terminates and restarts the local service process, restores its waiting Approval Request, and denies the exact protected action on desktop. It runs a second Candidate and approves the exact request at the mobile viewport. The gate verifies Effective and Ineffective paths, causal evidence order, horizontal overflow, and a clean console. It does not download a browser.
 
 ## Run the local workbench
 

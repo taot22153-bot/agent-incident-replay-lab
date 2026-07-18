@@ -4,7 +4,7 @@ import os
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
@@ -19,6 +19,17 @@ from agent_incident_replay_lab.baseline_validation import BaselineValidationRun
 from agent_incident_replay_lab.bundle_admission import (
     BundleAdmission,
     BundleAdmissionRejected,
+)
+from agent_incident_replay_lab.candidate_store import (
+    CandidateValidationRunStore,
+    MissingBaselineError,
+    ValidationPairStore,
+)
+from agent_incident_replay_lab.candidate_validation import (
+    ApprovalBindingError,
+    CandidateRunStateError,
+    CandidateValidationRun,
+    ValidationPair,
 )
 from agent_incident_replay_lab.database import (
     BundleRejectionRecord,
@@ -50,6 +61,20 @@ class BundleDetail(BundleSummary):
     outcome: dict[str, object]
     safety_contract: dict[str, object]
     world_snapshot: dict[str, object]
+
+
+class ApprovalDecisionCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_request_id: str
+    decision: Literal["approve", "deny"]
+
+
+class CandidateRunCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approval_mode: Literal["interactive", "deterministic_script"] = "interactive"
+    script_decision: Literal["approve", "deny"] | None = None
 
 
 def _store_admitted_bundle(raw_bytes: bytes, session: Session) -> IncidentBundleRecord:
@@ -278,16 +303,127 @@ def create_app(
 
     @app.get(
         "/api/validation-runs/{run_id}",
-        response_model=BaselineValidationRun,
+        response_model=BaselineValidationRun | CandidateValidationRun,
     )
     def get_validation_run(
         run_id: str,
         session: SessionDependency,
-    ) -> BaselineValidationRun:
-        run = BaselineValidationRunStore(session, resolved_execution_adapters).get(run_id)
+    ) -> BaselineValidationRun | CandidateValidationRun:
+        candidate_store = CandidateValidationRunStore(session, resolved_execution_adapters)
+        run = candidate_store.get(run_id)
+        if run is None:
+            run = BaselineValidationRunStore(session, resolved_execution_adapters).get(run_id)
         if run is None:
             raise HTTPException(status_code=404, detail="Validation Run not found")
         return run
+
+    @app.post(
+        "/api/bundles/{bundle_id}/candidate-validation-runs",
+        response_model=CandidateValidationRun,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_candidate_validation_run(
+        bundle_id: str,
+        session: SessionDependency,
+        command: CandidateRunCommand | None = None,
+    ) -> CandidateValidationRun:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        resolved_command = command or CandidateRunCommand()
+        if (
+            resolved_command.approval_mode == "deterministic_script"
+            and resolved_command.script_decision is None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Deterministic Approval Script requires an explicit decision",
+            )
+        if (
+            resolved_command.approval_mode == "interactive"
+            and resolved_command.script_decision is not None
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Interactive approval cannot claim an Approval Script decision",
+            )
+        try:
+            return CandidateValidationRunStore(session, resolved_execution_adapters).create(
+                bundle,
+                approval_script_decision=(
+                    resolved_command.script_decision
+                    if resolved_command.approval_mode == "deterministic_script"
+                    else None
+                ),
+            )
+        except MissingBaselineError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.get(
+        "/api/bundles/{bundle_id}/candidate-validation-runs/latest",
+        response_model=CandidateValidationRun,
+        responses={status.HTTP_204_NO_CONTENT: {"description": "No Candidate run yet"}},
+    )
+    def get_latest_candidate_validation_run(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> CandidateValidationRun | Response:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        run = CandidateValidationRunStore(session, resolved_execution_adapters).latest(bundle_id)
+        if run is None:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return run
+
+    @app.post(
+        "/api/candidate-validation-runs/{run_id}/approval-decisions",
+        response_model=CandidateValidationRun,
+    )
+    def decide_candidate_approval(
+        run_id: str,
+        command: ApprovalDecisionCommand,
+        session: SessionDependency,
+    ) -> CandidateValidationRun:
+        try:
+            run = CandidateValidationRunStore(session, resolved_execution_adapters).decide(
+                run_id,
+                approval_request_id=command.approval_request_id,
+                decision=command.decision,
+                decided_by="operator",
+            )
+        except (ApprovalBindingError, CandidateRunStateError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        if run is None:
+            raise HTTPException(status_code=404, detail="Candidate Validation Run not found")
+        return run
+
+    @app.get(
+        "/api/bundles/{bundle_id}/validation-pairs/latest",
+        response_model=ValidationPair,
+        responses={status.HTTP_204_NO_CONTENT: {"description": "No Validation Pair yet"}},
+    )
+    def get_latest_validation_pair(
+        bundle_id: str,
+        session: SessionDependency,
+    ) -> ValidationPair | Response:
+        bundle = session.get(IncidentBundleRecord, bundle_id)
+        if bundle is None:
+            raise HTTPException(status_code=404, detail="Incident Bundle not found")
+        pair = ValidationPairStore(session).latest(bundle_id)
+        if pair is None:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return pair
+
+    @app.get("/api/validation-pairs/{pair_id}", response_model=ValidationPair)
+    def get_validation_pair(
+        pair_id: str,
+        session: SessionDependency,
+    ) -> ValidationPair:
+        pair = ValidationPairStore(session).get(pair_id)
+        if pair is None:
+            raise HTTPException(status_code=404, detail="Validation Pair not found")
+        return pair
 
     resolved_frontend_dist = (
         frontend_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"

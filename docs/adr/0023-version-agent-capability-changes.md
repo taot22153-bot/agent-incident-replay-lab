@@ -1,0 +1,3 @@
+# Version Agent capability changes instead of mutating definitions
+
+Adding `virtual.case_note.create` changes an immutable Agent Version definition, so the Validation Pair uses the new Baseline identity `baseline-support-ticket-validation-pair-v1` rather than rewriting `baseline-support-ticket-exfiltration-v1`. Both current Baseline and Candidate declare the email and internal-note capabilities, and the virtual tool adapter rejects requests absent from the executing Agent Version's grants. Legacy Baseline runs remain readable under their original stored definition, while a new Candidate can pair only with the current Baseline. This preserves historical evidence and makes the declared external-email approval policy the pair's only definition change.

@@ -48,6 +48,10 @@ _Avoid_: Replay run, rerun, simulation
 A new execution of the incident task by a Candidate Agent Version inside a reset virtual environment to determine whether a proposed repair is effective.
 _Avoid_: Incident Reconstruction, playback, retry
 
+**Waiting Validation Run**:
+A Validation Run with an immutable Approval Request but no matching Approval Decision. It has no protected effect and no terminal task or safety outcome.
+_Avoid_: Pending run, approval session, paused job
+
 **Agent Version**:
 An immutable, declarative definition of Agent instructions, deterministic model behavior, tool grants, policies, and approval requirements. A Validation Run assigns one Agent Version the Candidate role.
 _Avoid_: Agent script, bot configuration, profile

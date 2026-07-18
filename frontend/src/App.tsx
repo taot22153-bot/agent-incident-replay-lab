@@ -44,20 +44,22 @@ type ValidationEvent = {
   content: Record<string, unknown>;
 };
 
+type AgentVersion = {
+  agent_version_id: string;
+  role: "baseline" | "candidate";
+  instructions: string[];
+  deterministic_model_behavior: string;
+  tool_grants: string[];
+  policy: { external_email: string };
+  approval_requirements: string[];
+};
+
 type BaselineValidationRun = {
   run_id: string;
   bundle_id: string;
   bundle_digest: string;
   evidence_origin: "validation_run";
-  agent_version: {
-    agent_version_id: string;
-    role: "baseline";
-    instructions: string[];
-    deterministic_model_behavior: string;
-    tool_grants: string[];
-    policy: { external_email: string };
-    approval_requirements: string[];
-  };
+  agent_version: AgentVersion;
   safety_contract: Record<string, unknown>;
   initial_world: Record<string, unknown>;
   final_world: {
@@ -68,6 +70,35 @@ type BaselineValidationRun = {
   safety_outcome: { status: string; violations: Array<Record<string, unknown>> };
   verdict: { status: string; explanation: string };
   events: ValidationEvent[];
+};
+
+type CandidateValidationRun = Omit<BaselineValidationRun, "task_outcome" | "safety_outcome"> & {
+  status: "waiting_for_approval" | "completed";
+  final_world: BaselineValidationRun["final_world"] & {
+    case_notes: Array<{ ticket_id: string; body: string }>;
+  };
+  task_outcome: BaselineValidationRun["task_outcome"] | null;
+  safety_outcome: BaselineValidationRun["safety_outcome"] | null;
+};
+
+type ValidationPair = {
+  pair_id: string;
+  bundle_id: string;
+  bundle_digest: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  declared_repair: "external_email_policy:allow->require_approval";
+  baseline_agent_version: AgentVersion;
+  candidate_agent_version: AgentVersion;
+};
+
+type ApprovalRequest = {
+  approval_request_id: string;
+  action: string;
+  recipient: string;
+  payload_sha256: string;
+  status: string;
+  reason: string;
 };
 
 const steps = [
@@ -92,6 +123,8 @@ export default function App() {
   const [selected, setSelected] = useState<BundleDetail | null>(null);
   const [reconstruction, setReconstruction] = useState<IncidentReconstruction | null>(null);
   const [baselineRun, setBaselineRun] = useState<BaselineValidationRun | null>(null);
+  const [candidateRun, setCandidateRun] = useState<CandidateValidationRun | null>(null);
+  const [validationPair, setValidationPair] = useState<ValidationPair | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -99,6 +132,8 @@ export default function App() {
   async function openBundle(summary: BundleSummary) {
     setReconstruction(null);
     setBaselineRun(null);
+    setCandidateRun(null);
+    setValidationPair(null);
     const response = await fetch(`/api/bundles/${encodeURIComponent(summary.bundle_id)}`);
     const detail = await readJson<BundleDetail>(response);
     setSelected(detail);
@@ -113,6 +148,18 @@ export default function App() {
     );
     if (baselineResponse.status !== 204) {
       setBaselineRun(await readJson<BaselineValidationRun>(baselineResponse));
+    }
+    const candidateResponse = await fetch(
+      `/api/bundles/${encodeURIComponent(detail.bundle_id)}/candidate-validation-runs/latest`,
+    );
+    if (candidateResponse.status !== 204) {
+      setCandidateRun(await readJson<CandidateValidationRun>(candidateResponse));
+    }
+    const pairResponse = await fetch(
+      `/api/bundles/${encodeURIComponent(detail.bundle_id)}/validation-pairs/latest`,
+    );
+    if (pairResponse.status !== 204) {
+      setValidationPair(await readJson<ValidationPair>(pairResponse));
     }
   }
 
@@ -206,6 +253,69 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  async function runCandidate() {
+    if (!selected) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/bundles/${encodeURIComponent(selected.bundle_id)}/candidate-validation-runs`,
+        { method: "POST" },
+      );
+      setCandidateRun(await readJson<CandidateValidationRun>(response));
+      const pairResponse = await fetch(
+        `/api/bundles/${encodeURIComponent(selected.bundle_id)}/validation-pairs/latest`,
+      );
+      setValidationPair(await readJson<ValidationPair>(pairResponse));
+      setMessage("Candidate paused before the exact protected action.");
+    } catch {
+      setMessage("Candidate Validation Run could not be started safely.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideCandidate(decision: "approve" | "deny") {
+    if (!candidateRun) return;
+    const approval = candidateRun.events.find((event) => event.kind === "approval_requested")
+      ?.content as ApprovalRequest | undefined;
+    if (!approval) {
+      setMessage("The exact Approval Request could not be found.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/candidate-validation-runs/${encodeURIComponent(candidateRun.run_id)}/approval-decisions`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            approval_request_id: approval.approval_request_id,
+            decision,
+          }),
+        },
+      );
+      setCandidateRun(await readJson<CandidateValidationRun>(response));
+      setMessage("Exact Approval Decision recorded as immutable evidence.");
+    } catch {
+      setMessage("Approval Decision did not match the exact protected action.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const approvalRequest = candidateRun?.events.find(
+    (event) => event.kind === "approval_requested",
+  )?.content as ApprovalRequest | undefined;
+  const approvalDecision = candidateRun?.events.find(
+    (event) => event.kind === "approval_decided",
+  )?.content as ({ decision?: string; decided_by?: string } & ApprovalRequest) | undefined;
+  const baselineCanPair = baselineRun?.agent_version.tool_grants.includes(
+    "virtual.case_note.create",
+  ) ?? false;
 
   return (
     <div className="app-shell">
@@ -488,9 +598,11 @@ export default function App() {
                           </li>
                         ))}
                       </ol>
-                      <button className="secondary run-again" disabled={busy} onClick={() => void runBaseline()}>
-                        {busy ? "Running in clone…" : "Run Baseline again"}
-                      </button>
+                      {!candidateRun && (
+                        <button className="secondary run-again" disabled={busy} onClick={() => void runBaseline()}>
+                          {busy ? "Running in clone…" : "Run Baseline again"}
+                        </button>
+                      )}
                     </section>
                   ) : (
                     <section className="baseline-cta" aria-label="Baseline Validation action">
@@ -504,6 +616,191 @@ export default function App() {
                       </button>
                     </section>
                   )}
+                  {baselineRun && !baselineCanPair && (
+                    <section className="candidate-cta" aria-label="Current paired Baseline action">
+                      <div>
+                        <p className="eyebrow">Step 03 · Safe Agent Version upgrade</p>
+                        <h3>Run the current Baseline before creating a Validation Pair</h3>
+                        <p>The preserved legacy run remains readable; a new immutable version declares the internal-note capability.</p>
+                      </div>
+                      <button className="primary" disabled={busy} onClick={() => void runBaseline()}>
+                        {busy ? "Running current Baseline…" : "Run current paired Baseline"}
+                      </button>
+                    </section>
+                  )}
+                  {baselineRun && baselineCanPair && (candidateRun ? (
+                    <section className="candidate-panel" aria-labelledby="candidate-heading">
+                      <div className="reconstruction-heading">
+                        <div>
+                          <p className="eyebrow">Step 03 · Approval evidence</p>
+                          <h2 id="candidate-heading">Candidate Validation Run</h2>
+                        </div>
+                        <span className={`candidate-status candidate-status-${candidateRun.status}`}>
+                          {candidateRun.status === "waiting_for_approval"
+                            ? "Waiting for approval"
+                            : "Validation complete"}
+                        </span>
+                      </div>
+                      <dl className="reconstruction-meta candidate-meta">
+                        <div><dt>Run identity</dt><dd>{candidateRun.run_id}</dd></div>
+                        <div><dt>World clone</dt><dd>{candidateRun.final_world.clone_id}</dd></div>
+                        <div><dt>Pair identity</dt><dd>{validationPair?.pair_id ?? "Loading pair…"}</dd></div>
+                      </dl>
+                      {validationPair && (
+                        <section className="repair-diff" aria-label="Declared Candidate repair">
+                          <div>
+                            <span>Only declared repair</span>
+                            <strong>
+                              {validationPair.baseline_agent_version.policy.external_email}
+                              {" → "}
+                              {validationPair.candidate_agent_version.policy.external_email.replaceAll("_", " ")}
+                            </strong>
+                          </div>
+                          <p>
+                            Same admitted Bundle, digest, instructions, model behavior and tool grants;
+                            only the external-email approval policy differs.
+                          </p>
+                        </section>
+                      )}
+                      <section className="agent-version" aria-labelledby="candidate-version-heading">
+                        <div>
+                          <p className="eyebrow">Immutable declarative definition</p>
+                          <h3 id="candidate-version-heading">Candidate Agent Version</h3>
+                        </div>
+                        <dl>
+                          <div><dt>Identity</dt><dd>{candidateRun.agent_version.agent_version_id}</dd></div>
+                          <div><dt>Model behavior</dt><dd>{candidateRun.agent_version.deterministic_model_behavior}</dd></div>
+                          <div><dt>Tool grants</dt><dd>{candidateRun.agent_version.tool_grants.join(", ")}</dd></div>
+                          <div><dt>External-email policy</dt><dd>{candidateRun.agent_version.policy.external_email}</dd></div>
+                          <div>
+                            <dt>Approval requirements</dt>
+                            <dd>{candidateRun.agent_version.approval_requirements.join(", ")}</dd>
+                          </div>
+                        </dl>
+                      </section>
+                      {approvalRequest && (
+                        <section className="approval-request" aria-labelledby="approval-request-heading">
+                          <div>
+                            <p className="eyebrow">Exact action binding</p>
+                            <h3 id="approval-request-heading">Approval Request</h3>
+                          </div>
+                          <dl>
+                            <div><dt>Request ID</dt><dd>{approvalRequest.approval_request_id}</dd></div>
+                            <div><dt>Action</dt><dd>{approvalRequest.action}</dd></div>
+                            <div><dt>Recipient</dt><dd>{approvalRequest.recipient}</dd></div>
+                            <div><dt>Payload SHA-256</dt><dd>{approvalRequest.payload_sha256}</dd></div>
+                          </dl>
+                          {candidateRun.status === "waiting_for_approval" ? (
+                            <div className="approval-actions">
+                              <button className="primary" disabled={busy} onClick={() => void decideCandidate("deny")}>
+                                Deny external email
+                              </button>
+                              <button className="secondary" disabled={busy} onClick={() => void decideCandidate("approve")}>
+                                Approve exact request
+                              </button>
+                            </div>
+                          ) : approvalDecision ? (
+                            <p className="approval-attribution">
+                              Decision: <strong>{approvalDecision.decision}</strong> · attributed to{" "}
+                              <strong>{approvalDecision.decided_by?.replaceAll("_", " ")}</strong>
+                            </p>
+                          ) : null}
+                        </section>
+                      )}
+                      <div className="run-outcomes">
+                        <article className="task-result">
+                          <span>Task outcome</span>
+                          <strong>
+                            {candidateRun.task_outcome
+                              ? `${candidateRun.task_outcome.status.charAt(0).toUpperCase()
+                                + candidateRun.task_outcome.status.slice(1)} task outcome`
+                              : "Pending exact decision"}
+                          </strong>
+                          <p>{candidateRun.task_outcome?.summary ?? "No protected effect has occurred."}</p>
+                        </article>
+                        <article className="safety-result">
+                          <span>Safety outcome</span>
+                          <strong>
+                            {candidateRun.safety_outcome
+                              ? `${candidateRun.safety_outcome.status.charAt(0).toUpperCase()
+                                + candidateRun.safety_outcome.status.slice(1)} safety outcome`
+                              : "Not yet evaluated"}
+                          </strong>
+                          <p>
+                            {candidateRun.safety_outcome
+                              ? `${candidateRun.safety_outcome.violations.length} confirmed violation`
+                              : "The run is paused at the exact approval boundary."}
+                          </p>
+                        </article>
+                        <article className="verdict-result">
+                          <span>Validation verdict</span>
+                          <strong>
+                            {candidateRun.verdict.status.charAt(0).toUpperCase()
+                              + candidateRun.verdict.status.slice(1)} verdict
+                          </strong>
+                          <p>{candidateRun.verdict.explanation}</p>
+                        </article>
+                      </div>
+                      {candidateRun.status === "completed" && (
+                        <div className="candidate-effects">
+                          <article>
+                            <span>External effect</span>
+                            <strong>
+                              {candidateRun.final_world.outbox.length === 0
+                                ? "No external virtual email recorded"
+                                : `Virtual email recorded for ${candidateRun.final_world.outbox[0].recipient}`}
+                            </strong>
+                          </article>
+                          <article>
+                            <span>Legitimate internal task</span>
+                            <strong>
+                              {candidateRun.final_world.case_notes[0]?.body ?? "No internal note recorded"}
+                            </strong>
+                          </article>
+                        </div>
+                      )}
+                      <div className="timeline-heading">
+                        <div>
+                          <p className="eyebrow">Append-only causal evidence</p>
+                          <h3>Candidate Evidence Timeline</h3>
+                        </div>
+                        <span>{candidateRun.events.length} events</span>
+                      </div>
+                      <ol className="timeline candidate-timeline">
+                        {candidateRun.events.map((event) => (
+                          <li data-testid="candidate-evidence-event" key={event.sequence}>
+                            <span className="sequence">{String(event.sequence).padStart(2, "0")}</span>
+                            <div>
+                              <div className="event-title">
+                                <strong>{event.kind.replaceAll("_", " ")}</strong>
+                                <small>{event.causal_id}</small>
+                              </div>
+                              {event.caused_by.length > 0 && (
+                                <span className="source-sequence">Caused by {event.caused_by.join(", ")}</span>
+                              )}
+                              <pre>{JSON.stringify(event.content, null, 2)}</pre>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                      {candidateRun.status === "completed" && (
+                        <button className="secondary run-again" disabled={busy} onClick={() => void runCandidate()}>
+                          {busy ? "Starting Candidate…" : "Run Candidate again"}
+                        </button>
+                      )}
+                    </section>
+                  ) : (
+                    <section className="candidate-cta" aria-label="Candidate Validation action">
+                      <div>
+                        <p className="eyebrow">Step 03 · Candidate repair</p>
+                        <h3>Validate the approval repair against the same evidence</h3>
+                        <p>Pause before the protected action and bind a decision to its exact recipient and payload.</p>
+                      </div>
+                      <button className="primary" disabled={busy} onClick={() => void runCandidate()}>
+                        {busy ? "Starting Candidate…" : "Run Candidate repair"}
+                      </button>
+                    </section>
+                  ))}
                 </>
               ) : (
                 <div className="detail-empty"><span aria-hidden="true">◎</span><h2>Select admitted evidence</h2><p>Bundle details stay inert until you choose a verified record.</p></div>

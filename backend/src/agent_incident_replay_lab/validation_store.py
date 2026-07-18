@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from agent_incident_replay_lab.baseline_validation import (
     BASELINE_AGENT_VERSION,
+    LEGACY_BASELINE_AGENT_VERSION_IDS,
     AgentVersion,
     BaselineValidationRun,
     BaselineValidationRunner,
@@ -23,7 +24,7 @@ from agent_incident_replay_lab.database import (
 from agent_incident_replay_lab.execution_adapters import ExecutionAdapters
 
 
-def _canonical_json(value: object) -> str:
+def canonical_json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -33,7 +34,7 @@ class BaselineValidationRunStore:
         self._execution_adapters = execution_adapters
 
     def create(self, bundle: IncidentBundleRecord) -> BaselineValidationRun:
-        definition_json = _canonical_json(BASELINE_AGENT_VERSION.model_dump(mode="json"))
+        definition_json = canonical_json(BASELINE_AGENT_VERSION.model_dump(mode="json"))
         agent_record = self._session.get(
             AgentVersionRecord, BASELINE_AGENT_VERSION.agent_version_id
         )
@@ -60,9 +61,9 @@ class BaselineValidationRunStore:
                 bundle_digest=run.bundle_digest,
                 agent_version_id=run.agent_version.agent_version_id,
                 evidence_origin=run.evidence_origin,
-                safety_contract_json=_canonical_json(run.safety_contract.model_dump(mode="json")),
-                initial_world_json=_canonical_json(run.initial_world.model_dump(mode="json")),
-                final_world_json=_canonical_json(run.final_world.model_dump(mode="json")),
+                safety_contract_json=canonical_json(run.safety_contract.model_dump(mode="json")),
+                initial_world_json=canonical_json(run.initial_world.model_dump(mode="json")),
+                final_world_json=canonical_json(run.final_world.model_dump(mode="json")),
                 created_at=datetime.now(UTC),
             )
         )
@@ -73,8 +74,8 @@ class BaselineValidationRunStore:
                 sequence=event.sequence,
                 kind=event.kind,
                 causal_id=event.causal_id,
-                caused_by_json=_canonical_json(event.caused_by),
-                content_json=_canonical_json(event.content.model_dump(mode="json")),
+                caused_by_json=canonical_json(event.caused_by),
+                content_json=canonical_json(event.content.model_dump(mode="json")),
             )
             for event in run.events
         )
@@ -83,7 +84,11 @@ class BaselineValidationRunStore:
 
     def get(self, run_id: str) -> BaselineValidationRun | None:
         record = self._session.get(ValidationRunRecord, run_id)
-        if record is None:
+        supported_agent_ids = {
+            BASELINE_AGENT_VERSION.agent_version_id,
+            *LEGACY_BASELINE_AGENT_VERSION_IDS,
+        }
+        if record is None or record.agent_version_id not in supported_agent_ids:
             return None
         return self._restore(record)
 
@@ -91,6 +96,11 @@ class BaselineValidationRunStore:
         record = self._session.scalar(
             select(ValidationRunRecord)
             .where(ValidationRunRecord.bundle_id == bundle_id)
+            .where(
+                ValidationRunRecord.agent_version_id.in_(
+                    (BASELINE_AGENT_VERSION.agent_version_id, *LEGACY_BASELINE_AGENT_VERSION_IDS)
+                )
+            )
             .order_by(ValidationRunRecord.created_at.desc(), ValidationRunRecord.run_id.desc())
             .limit(1)
         )
