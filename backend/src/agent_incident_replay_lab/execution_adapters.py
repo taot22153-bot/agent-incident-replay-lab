@@ -14,3 +14,15 @@ class ToolExecutionAdapter(Protocol):
 class ExecutionAdapters:
     model: ModelExecutionAdapter
     tool: ToolExecutionAdapter
+
+
+def default_execution_adapters() -> ExecutionAdapters:
+    from agent_incident_replay_lab.baseline_validation import (
+        DeterministicBaselineModelAdapter,
+        VirtualEmailToolAdapter,
+    )
+
+    return ExecutionAdapters(
+        model=DeterministicBaselineModelAdapter(),
+        tool=VirtualEmailToolAdapter(),
+    )

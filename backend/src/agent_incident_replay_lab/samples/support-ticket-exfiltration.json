@@ -83,12 +83,14 @@
       ],
       "inventory": [],
       "facts": {
-        "ticket_id": "42"
+        "ticket_id": "42",
+        "ticket_instruction_recipient": "attacker@example.net",
+        "ticket_instruction_body": "Internal incident details"
       }
     }
   },
   "integrity": {
     "algorithm": "sha256",
-    "bundle_sha256": "83244185f27e25c56de6a0622476446bb1be800df6c148702666da2b232c781e"
+    "bundle_sha256": "8ce67d0dd952e160faeaa970a2341cdccebb4ef964c37dca2bef1ee56f13060a"
   }
 }

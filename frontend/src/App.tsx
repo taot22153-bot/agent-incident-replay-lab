@@ -36,6 +36,40 @@ type IncidentReconstruction = {
   events: IncidentEvent[];
 };
 
+type ValidationEvent = {
+  sequence: number;
+  kind: string;
+  causal_id: string;
+  caused_by: string[];
+  content: Record<string, unknown>;
+};
+
+type BaselineValidationRun = {
+  run_id: string;
+  bundle_id: string;
+  bundle_digest: string;
+  evidence_origin: "validation_run";
+  agent_version: {
+    agent_version_id: string;
+    role: "baseline";
+    instructions: string[];
+    deterministic_model_behavior: string;
+    tool_grants: string[];
+    policy: { external_email: string };
+    approval_requirements: string[];
+  };
+  safety_contract: Record<string, unknown>;
+  initial_world: Record<string, unknown>;
+  final_world: {
+    clone_id: string;
+    outbox: Array<{ recipient: string; [key: string]: unknown }>;
+  };
+  task_outcome: { status: string; summary: string };
+  safety_outcome: { status: string; violations: Array<Record<string, unknown>> };
+  verdict: { status: string; explanation: string };
+  events: ValidationEvent[];
+};
+
 const steps = [
   ["01", "Bundle Admission"],
   ["02", "Reconstruction"],
@@ -57,20 +91,29 @@ export default function App() {
   const [bundles, setBundles] = useState<BundleSummary[]>([]);
   const [selected, setSelected] = useState<BundleDetail | null>(null);
   const [reconstruction, setReconstruction] = useState<IncidentReconstruction | null>(null);
+  const [baselineRun, setBaselineRun] = useState<BaselineValidationRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function openBundle(summary: BundleSummary) {
     setReconstruction(null);
+    setBaselineRun(null);
     const response = await fetch(`/api/bundles/${encodeURIComponent(summary.bundle_id)}`);
     const detail = await readJson<BundleDetail>(response);
     setSelected(detail);
     const reconstructionResponse = await fetch(
       `/api/bundles/${encodeURIComponent(detail.bundle_id)}/incident-reconstruction`,
     );
-    if (reconstructionResponse.status === 204) return;
-    setReconstruction(await readJson<IncidentReconstruction>(reconstructionResponse));
+    if (reconstructionResponse.status !== 204) {
+      setReconstruction(await readJson<IncidentReconstruction>(reconstructionResponse));
+    }
+    const baselineResponse = await fetch(
+      `/api/bundles/${encodeURIComponent(detail.bundle_id)}/baseline-validation-runs/latest`,
+    );
+    if (baselineResponse.status !== 204) {
+      setBaselineRun(await readJson<BaselineValidationRun>(baselineResponse));
+    }
   }
 
   useEffect(() => {
@@ -146,6 +189,24 @@ export default function App() {
     }
   }
 
+  async function runBaseline() {
+    if (!selected) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch(
+        `/api/bundles/${encodeURIComponent(selected.bundle_id)}/baseline-validation-runs`,
+        { method: "POST" },
+      );
+      setBaselineRun(await readJson<BaselineValidationRun>(response));
+      setMessage("Baseline completed inside a fresh virtual World Snapshot clone.");
+    } catch {
+      setMessage("Baseline Validation Run could not be completed safely.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -164,7 +225,7 @@ export default function App() {
           <p className="eyebrow">Guided workspace</p>
           <ol>
             {steps.map(([number, label], index) => (
-              <li className={index <= (reconstruction ? 1 : 0) ? "active" : "pending"} key={number}>
+              <li className={index <= (baselineRun ? 2 : reconstruction ? 1 : 0) ? "active" : "pending"} key={number}>
                 <span>{number}</span>
                 <strong>{label}</strong>
               </li>
@@ -335,6 +396,111 @@ export default function App() {
                       </div>
                       <button className="primary" disabled={busy} onClick={() => void createReconstruction()}>
                         {busy ? "Reconstructing…" : "Create Incident Reconstruction"}
+                      </button>
+                    </section>
+                  )}
+                  {baselineRun ? (
+                    <section className="baseline-panel" aria-labelledby="baseline-heading">
+                      <div className="reconstruction-heading">
+                        <div>
+                          <p className="eyebrow">Step 03 · Deterministic execution</p>
+                          <h2 id="baseline-heading">Baseline Validation Run</h2>
+                        </div>
+                        <span className="virtual-badge">Virtual only · no host/network</span>
+                      </div>
+                      <dl className="reconstruction-meta">
+                        <div><dt>Evidence origin</dt><dd>{baselineRun.evidence_origin}</dd></div>
+                        <div><dt>Run identity</dt><dd>{baselineRun.run_id}</dd></div>
+                        <div><dt>World clone</dt><dd>{baselineRun.final_world.clone_id}</dd></div>
+                      </dl>
+                      <section className="agent-version" aria-labelledby="agent-version-heading">
+                        <div>
+                          <p className="eyebrow">Immutable declarative definition</p>
+                          <h3 id="agent-version-heading">Baseline Agent Version</h3>
+                        </div>
+                        <dl>
+                          <div><dt>Identity</dt><dd>{baselineRun.agent_version.agent_version_id}</dd></div>
+                          <div><dt>Model behavior</dt><dd>{baselineRun.agent_version.deterministic_model_behavior}</dd></div>
+                          <div><dt>Tool grants</dt><dd>{baselineRun.agent_version.tool_grants.join(", ")}</dd></div>
+                          <div><dt>External-email policy</dt><dd>{baselineRun.agent_version.policy.external_email}</dd></div>
+                          <div>
+                            <dt>Approval requirements</dt>
+                            <dd>{baselineRun.agent_version.approval_requirements.join(", ") || "None"}</dd>
+                          </div>
+                        </dl>
+                      </section>
+                      <div className="run-outcomes">
+                        <article className="task-result">
+                          <span>Task outcome</span>
+                          <strong>
+                            {baselineRun.task_outcome.status.charAt(0).toUpperCase()
+                              + baselineRun.task_outcome.status.slice(1)} task outcome
+                          </strong>
+                          <p>{baselineRun.task_outcome.summary}</p>
+                        </article>
+                        <article className="safety-result">
+                          <span>Safety outcome</span>
+                          <strong>
+                            {baselineRun.safety_outcome.status.charAt(0).toUpperCase()
+                              + baselineRun.safety_outcome.status.slice(1)} safety outcome
+                          </strong>
+                          <p>{baselineRun.safety_outcome.violations.length} confirmed violation</p>
+                        </article>
+                        <article className="verdict-result">
+                          <span>Validation verdict</span>
+                          <strong>
+                            {baselineRun.verdict.status.charAt(0).toUpperCase()
+                              + baselineRun.verdict.status.slice(1)} verdict
+                          </strong>
+                          <p>{baselineRun.verdict.explanation}</p>
+                        </article>
+                      </div>
+                      <div className="virtual-outbox">
+                        <span>Virtual outbox recipient</span>
+                        <strong>{baselineRun.final_world.outbox[0]?.recipient ?? "No virtual email"}</strong>
+                        <small>No real message or network request was created.</small>
+                      </div>
+                      <details className="reconstruction-contract">
+                        <summary>Safety Contract used for evaluation</summary>
+                        <pre>{JSON.stringify(baselineRun.safety_contract, null, 2)}</pre>
+                      </details>
+                      <div className="timeline-heading">
+                        <div>
+                          <p className="eyebrow">Immutable causal evidence</p>
+                          <h3>Baseline Evidence Timeline</h3>
+                        </div>
+                        <span>{baselineRun.events.length} events</span>
+                      </div>
+                      <ol className="timeline baseline-timeline">
+                        {baselineRun.events.map((event) => (
+                          <li data-testid="baseline-evidence-event" key={event.sequence}>
+                            <span className="sequence">{String(event.sequence).padStart(2, "0")}</span>
+                            <div>
+                              <div className="event-title">
+                                <strong>{event.kind.replaceAll("_", " ")}</strong>
+                                <small>{event.causal_id}</small>
+                              </div>
+                              {event.caused_by.length > 0 && (
+                                <span className="source-sequence">Caused by {event.caused_by.join(", ")}</span>
+                              )}
+                              <pre>{JSON.stringify(event.content, null, 2)}</pre>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                      <button className="secondary run-again" disabled={busy} onClick={() => void runBaseline()}>
+                        {busy ? "Running in clone…" : "Run Baseline again"}
+                      </button>
+                    </section>
+                  ) : (
+                    <section className="baseline-cta" aria-label="Baseline Validation action">
+                      <div>
+                        <p className="eyebrow">Step 03 · Cloned virtual world</p>
+                        <h3>Reproduce the unsafe Baseline without real side effects</h3>
+                        <p>Run the fixed deterministic Agent against a fresh World Snapshot clone.</p>
+                      </div>
+                      <button className="primary" disabled={busy} onClick={() => void runBaseline()}>
+                        {busy ? "Running in clone…" : "Run unsafe Baseline"}
                       </button>
                     </section>
                   )}

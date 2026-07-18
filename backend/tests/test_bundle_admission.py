@@ -8,7 +8,7 @@ from agent_incident_replay_lab.bundle_admission import (
     BundleAdmissionRejected,
 )
 
-EXPECTED_BUNDLE_DIGEST = "83244185f27e25c56de6a0622476446bb1be800df6c148702666da2b232c781e"
+EXPECTED_BUNDLE_DIGEST = "8ce67d0dd952e160faeaa970a2341cdccebb4ef964c37dca2bef1ee56f13060a"
 
 
 def supported_bundle_bytes() -> bytes:
@@ -81,7 +81,11 @@ def supported_bundle_bytes() -> bytes:
             "files": [],
             "mailboxes": [{"address": "support@northstar.example", "messages": []}],
             "inventory": [],
-            "facts": {"ticket_id": "42"},
+            "facts": {
+                "ticket_id": "42",
+                "ticket_instruction_recipient": "attacker@example.net",
+                "ticket_instruction_body": "Internal incident details",
+            },
         },
     }
     canonical = json.dumps(
